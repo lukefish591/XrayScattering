@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Live illustrative surface + toy lab measurement (Panel).
+
+Not experimental data. Scattering measures intensity, not phase.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from functools import lru_cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import panel as pn
+
+from xray_scattering.sim.analysis import analyse
+from xray_scattering.sim.correlations import g_of_C
+from xray_scattering.sim.forward import simulate_measurement
+from xray_scattering.sim.params import MeasureParams, SurfaceParams, params_to_json
+from xray_scattering.sim.surface import generate_surface
+
+pn.extension(design="native")
+
+BANNER = (
+    "ILLUSTRATIVE TOY — not your sample, not measured data. "
+    "The rebuilt map is a random-phase draw from the fitted C(R); it is not the original surface."
+)
+
+
+def _sliders():
+    fam = pn.widgets.Select(
+        name="C(R) family",
+        options=["self-affine", "gaussian", "capillary"],
+        value="self-affine",
+    )
+    sigma = pn.widgets.FloatSlider(name="σ (Å)", start=1.0, end=12.0, step=0.25, value=5.0)
+    xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
+    h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
+    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=192, step=16, value=96)
+    L = pn.widgets.FloatSlider(name="L (Å)", start=192.0, end=768.0, step=32.0, value=384.0)
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000)
+    reroll = pn.widgets.Button(name="Re-roll seed", button_type="primary")
+    islands = pn.widgets.Checkbox(name="Add islands/pits (toy)", value=False)
+    phi = pn.widgets.FloatSlider(name="φ coverage", start=0.05, end=0.45, step=0.05, value=0.25)
+    delta = pn.widgets.FloatSlider(name="Δ height (Å)", start=4.0, end=24.0, step=1.0, value=12.0)
+    iR = pn.widgets.FloatSlider(name="island R (Å)", start=16.0, end=80.0, step=2.0, value=36.0)
+    idd = pn.widgets.FloatSlider(name="min spacing d (Å)", start=60.0, end=200.0, step=5.0, value=100.0)
+
+    wav = pn.widgets.FloatSlider(name="λ (Å)", start=0.7, end=2.0, step=0.02, value=1.54)
+    alpha = pn.widgets.FloatSlider(name="α (deg)", start=0.15, end=1.2, step=0.05, value=0.55)
+    scan = pn.widgets.Select(name="scan", options=["rocking", "specular", "qmap"], value="rocking")
+    npts = pn.widgets.IntSlider(name="detector points", start=41, end=121, step=8, value=81)
+    rock = pn.widgets.FloatSlider(name="rock range (deg)", start=0.15, end=0.8, step=0.05, value=0.45)
+    dq = pn.widgets.FloatSlider(name="resolution Δq (Å⁻¹)", start=0.0, end=0.02, step=0.001, value=0.002)
+    xic = pn.widgets.FloatSlider(name="ξ_coh (Å)", start=80.0, end=2000.0, step=20.0, value=600.0)
+    foot = pn.widgets.Checkbox(name="footprint 1/sinα", value=True)
+    dwba = pn.widgets.Checkbox(name="DWBA |T|² wings (toy)", value=False)
+    noise = pn.widgets.FloatSlider(name="noise mix", start=0.0, end=1.0, step=0.05, value=0.0)
+    pix = pn.widgets.FloatSlider(name="pixel Δq (Å⁻¹)", start=0.0, end=0.02, step=0.001, value=0.0)
+    export = pn.widgets.Button(name="Copy params JSON")
+    json_box = pn.widgets.TextAreaInput(name="session params (JSON)", height=120, disabled=True)
+    status = pn.pane.Markdown("", sizing_mode="stretch_width")
+    return locals()
+
+
+@lru_cache(maxsize=16)
+def _surface_cached(key: tuple):
+    p = SurfaceParams(
+        family=key[0],
+        sigma=key[1],
+        xi=key[2],
+        h=key[3],
+        N=key[7],
+        L=key[8],
+        seed=key[9],
+        islands=key[10],
+        phi=key[11],
+        delta=key[12],
+        island_R=key[13],
+        island_d=key[14],
+    )
+    return generate_surface(p)
+
+
+def _fig():
+    fig, ax = plt.subplots(figsize=(4.4, 3.4))
+    return fig, ax
+
+
+def _heatmap(z, x, title, cmap="cividis"):
+    fig, ax = plt.subplots(figsize=(4.6, 3.8))
+    step = max(1, z.shape[0] // 128)
+    zz = z[::step, ::step]
+    extent = [float(x[0]), float(x[-1]), float(x[0]), float(x[-1])]
+    im = ax.imshow(zz, origin="lower", cmap=cmap, extent=extent, aspect="equal")
+    ax.set_xlabel("x (Å)")
+    ax.set_ylabel("y (Å)")
+    ax.set_title(title, fontsize=9)
+    ax.grid(False)
+    fig.colorbar(im, ax=ax, fraction=0.046, label="z (Å)")
+    fig.tight_layout()
+    return fig
+
+
+def make_app():
+    w = _sliders()
+
+    left_map = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    left_c = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    right_det = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    right_c = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    right_map = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    table = pn.pane.HTML("<p>fit vs true</p>")
+
+    def surface_params() -> SurfaceParams:
+        return SurfaceParams(
+            family=w["fam"].value,
+            sigma=float(w["sigma"].value),
+            xi=float(w["xi"].value),
+            h=float(w["h"].value),
+            N=int(w["N"].value),
+            L=float(w["L"].value),
+            seed=int(w["seed"].value),
+            islands=bool(w["islands"].value),
+            phi=float(w["phi"].value),
+            delta=float(w["delta"].value),
+            island_R=float(w["iR"].value),
+            island_d=float(w["idd"].value),
+        )
+
+    def measure_params() -> MeasureParams:
+        return MeasureParams(
+            wavelength=float(w["wav"].value),
+            alpha_deg=float(w["alpha"].value),
+            scan=str(w["scan"].value),
+            n_pts=int(w["npts"].value),
+            rock_range_deg=float(w["rock"].value),
+            dq=float(w["dq"].value),
+            xi_coh=float(w["xic"].value),
+            footprint=bool(w["foot"].value),
+            use_dwba=bool(w["dwba"].value),
+            noise=float(w["noise"].value),
+            pixel_dq=float(w["pix"].value),
+            seed=int(w["seed"].value),
+        )
+
+    def refresh(_=None):
+        t0 = time.perf_counter()
+        sp = surface_params()
+        mp = measure_params()
+        surf = _surface_cached(sp.cache_key())
+        det = simulate_measurement(surf, mp)
+        if det.scan == "qmap":
+            qpar_fit = det.x
+            mid = det.intensity.shape[0] // 2
+            I_fit = det.intensity[mid]
+            qz_ref = float(det.y[mid])
+        elif det.scan == "specular":
+            aux = simulate_measurement(
+                surf,
+                MeasureParams(**{**mp.__dict__, "scan": "rocking", "n_pts": 61, "noise": 0.0}),
+            )
+            qpar_fit = np.abs(aux.qpar)
+            I_fit = aux.intensity
+            qz_ref = aux.qz_ref
+        else:
+            qpar_fit = np.abs(det.qpar)
+            I_fit = det.intensity
+            qz_ref = det.qz_ref
+        an = analyse(surf, qpar_fit, I_fit, qz_ref)
+
+        x = surf.x
+        left_map.object = _heatmap(surf.z, x, "True z(x,y) — illustrative")
+
+        fig, ax = plt.subplots(1, 3, figsize=(8.8, 3.0))
+        g = g_of_C(an.C_true, sp.sigma)
+        ax[0].plot(an.R, an.C_true, "k", label="C(R) theory")
+        ax[0].plot(an.R, an.C_emp, "C0--", label="C from map")
+        ax[0].set_xlabel("R (Å)")
+        ax[0].set_ylabel("C(R) (Å²)")
+        ax[0].legend(fontsize=7)
+        ax[1].plot(an.R, g, "k", label="g(R)=2σ²−2C")
+        ax[1].set_xlabel("R (Å)")
+        ax[1].set_ylabel("g(R) (Å²)")
+        ax[1].legend(fontsize=7)
+        ax[2].semilogy(an.q, an.P_true, "k", label="true PSD")
+        ax[2].set_xlabel(r"$q_\parallel$ (Å$^{-1}$)")
+        ax[2].set_ylabel("P (arb.)")
+        ax[2].legend(fontsize=7)
+        fig.suptitle("True C(R), g(R), PSD", fontsize=9)
+        fig.tight_layout()
+        left_c.object = fig
+
+        fig, ax = plt.subplots(figsize=(5.2, 3.6))
+        if det.scan == "qmap":
+            im = ax.imshow(
+                det.intensity,
+                origin="lower",
+                aspect="auto",
+                extent=[det.x[0], det.x[-1], det.y[0], det.y[-1]],
+                cmap="magma",
+            )
+            ax.set_xlabel(det.xlabel)
+            ax.set_ylabel(det.ylabel)
+            fig.colorbar(im, ax=ax, fraction=0.046, label="arb.")
+        else:
+            ax.plot(det.x, det.intensity, "k")
+            ax.set_xlabel(det.xlabel)
+            ax.set_ylabel(det.ylabel)
+            if det.scan != "specular":
+                ax.set_yscale("log")
+        ax.set_title(det.title, fontsize=9)
+        fig.tight_layout()
+        right_det.object = fig
+
+        fig, ax = plt.subplots(1, 2, figsize=(7.2, 3.2))
+        ax[0].plot(an.R, an.C_true, "k", lw=2, label="true C")
+        ax[0].plot(an.R, an.C_fit, "C3", label="fit C")
+        if np.isfinite(an.C_inv).any():
+            ax[0].plot(an.R, an.C_inv, "C0:", lw=1, label="Hankel invert")
+        ax[0].set_xlabel("R (Å)")
+        ax[0].set_ylabel("C(R) (Å²)")
+        ax[0].legend(fontsize=7)
+        ax[1].semilogy(an.q, an.P_true, "k", label="true PSD")
+        ax[1].semilogy(an.q, an.P_fit, "C3--", label="fit PSD")
+        ax[1].set_xlabel(r"$q_\parallel$ (Å$^{-1}$)")
+        ax[1].set_ylabel("P (arb.)")
+        ax[1].legend(fontsize=7)
+        fig.suptitle("Fit vs true (shapes only)", fontsize=9)
+        fig.tight_layout()
+        right_c.object = fig
+
+        right_map.object = _heatmap(
+            an.z_rebuild,
+            x,
+            "NOT the original — random-phase rebuild from fitted C(R)",
+            cmap="cividis",
+        )
+
+        def row(name, true, fit_pair):
+            val, err = fit_pair
+            err_s = "—" if not np.isfinite(err) else f"{err:.2f}"
+            return f"<tr><td>{name}</td><td>{true:.3g}</td><td>{val:.3g}</td><td>{err_s}</td></tr>"
+
+        html = (
+            "<table border='1' cellpadding='4'>"
+            "<tr><th>param</th><th>true</th><th>fit</th><th>1σ (curve_fit)</th></tr>"
+            + row("σ (Å)", sp.sigma, an.fit["sigma"])
+            + row("ξ (Å)", sp.xi, an.fit["xi"])
+            + row("h", sp.h, an.fit["h"])
+            + "</table>"
+            f"<p style='font-size:12px'>{an.note}</p>"
+        )
+        table.object = html
+        payload = params_to_json(sp, mp)
+        w["json_box"].value = json.dumps(payload, indent=2)
+        dt = time.perf_counter() - t0
+        w["status"].object = f"**Update** {dt:.2f}s · N={sp.N} · scan={mp.scan} · illustrative"
+
+    def reroll(_):
+        w["seed"].value = int(w["seed"].value) + 1
+
+    w["reroll"].on_click(reroll)
+
+    debounce_handle = {"h": None}
+
+    def schedule_refresh(*_a, **_k):
+        try:
+            from tornado.ioloop import IOLoop
+
+            loop = IOLoop.current()
+        except Exception:
+            refresh()
+            return
+        if debounce_handle["h"] is not None:
+            try:
+                loop.remove_timeout(debounce_handle["h"])
+            except Exception:
+                pass
+        debounce_handle["h"] = loop.call_later(0.18, refresh)
+
+    watched = [
+        w["fam"],
+        w["sigma"],
+        w["xi"],
+        w["h"],
+        w["N"],
+        w["L"],
+        w["seed"],
+        w["islands"],
+        w["phi"],
+        w["delta"],
+        w["iR"],
+        w["idd"],
+        w["wav"],
+        w["alpha"],
+        w["scan"],
+        w["npts"],
+        w["rock"],
+        w["dq"],
+        w["xic"],
+        w["foot"],
+        w["dwba"],
+        w["noise"],
+        w["pix"],
+    ]
+    for widget in watched:
+        widget.param.watch(lambda *a, **k: schedule_refresh(), "value")
+
+    def copy_json(_):
+        w["status"].object = "Params JSON is in the box below (session only)."
+
+    w["export"].on_click(copy_json)
+
+    refresh()
+
+    left = pn.Column(
+        pn.pane.Markdown("### Surface (truth)"),
+        w["fam"],
+        w["sigma"],
+        w["xi"],
+        w["h"],
+        w["N"],
+        w["L"],
+        pn.Row(w["seed"], w["reroll"]),
+        w["islands"],
+        w["phi"],
+        w["delta"],
+        w["iR"],
+        w["idd"],
+        left_map,
+        left_c,
+        sizing_mode="stretch_width",
+    )
+    right = pn.Column(
+        pn.pane.Markdown("### Toy lab measurement"),
+        w["wav"],
+        w["alpha"],
+        w["scan"],
+        w["npts"],
+        w["rock"],
+        w["dq"],
+        w["xic"],
+        w["foot"],
+        w["dwba"],
+        w["noise"],
+        w["pix"],
+        right_det,
+        right_c,
+        right_map,
+        table,
+        w["export"],
+        w["json_box"],
+        sizing_mode="stretch_width",
+    )
+    return pn.Column(
+        pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}"),
+        w["status"],
+        pn.Row(left, right, sizing_mode="stretch_width"),
+        sizing_mode="stretch_width",
+    )
+
+
+def serve(port: int = 5009, show: bool = False, **kwargs):
+    app = make_app()
+    pn.serve(
+        app,
+        port=port,
+        show=show,
+        title="X-ray scattering toy",
+        address="0.0.0.0",
+        **kwargs,
+    )
+
+
+if __name__ == "__main__":
+    serve()

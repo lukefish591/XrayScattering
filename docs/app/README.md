@@ -1,0 +1,63 @@
+# Live surface-scattering app (illustrative)
+
+Two-panel Panel toy: a random surface you can edit, and a simulated detector looking at it. **Not experimental data** and **not your sample**.
+
+## Launch
+
+From `xray-scattering/` with the venv on:
+
+```bash
+python -m app
+```
+
+or
+
+```bash
+panel serve app/main.py --port 5009 --address 0.0.0.0
+```
+
+Then open http://127.0.0.1:5009 . First paint is typically well under a second at the default grid N=96.
+
+## What you are looking at
+
+**Left — truth.** FFT-filtered Gaussian field with a chosen isotropic C(R). Families:
+
+- self-affine: C(R)=σ² exp[−(R/ξ)^{2h}]
+- Gaussian: the h=1 member of that family
+- capillary: log-shaped C, then scaled so C(0)=σ²
+
+Optional islands/pits add a two-level disk layer (toy exclusion, not Wu (13)).
+
+Plots: heatmap of z(x,y), theory C(R) vs C estimated from the map, and g(R)=2σ²−2C.
+
+**Right — toy lab.** Born S<sub>diff</sub> from chapter 5 (constants dropped), optional DWBA |T(α)T(β)|², resolution blur, coherence window e<sup>−R/ξ_coh</sup> on C, footprint 1/sinα, pixel rebin, mixed Poisson noise.
+
+Scans: rocking (transverse), specular (Debye–Waller envelope), 2D q<sub>∥</sub>–q<sub>z</sub> map.
+
+The fit table is a least-squares (σ, ξ, h) to the 1D q<sub>∥</sub> line shape. On a **specular** scan there is no q<sub>∥</sub> information, so the fit uses an auxiliary noiseless rocking kernel at the same surface (still a toy, not extra “data”).
+
+The lower-right map is a **random-phase rebuild** from the fitted C(R). Scattering measures intensity, not phase: this is **not** the original surface.
+
+Session JSON in the box is for reproducing sliders; it is not saved to disk unless you copy it.
+
+## Parameter guide (defaults)
+
+| Control | Default | Role |
+| --- | --- | --- |
+| σ | 5 Å | rms height; C(0)=σ² |
+| ξ | 40 Å | lateral cutoff of C |
+| h | 0.5 | Hurst; small h is jagged |
+| N, L | 96, 384 Å | grid; dx=L/N. Larger N is slower |
+| λ, α | 1.54 Å, 0.55° | kinematics |
+| ξ_coh | 600 Å | damps large-R correlations |
+| Δq, pixel | 0.002, 0 | resolution FWHM and bin width |
+| noise mix | 0 | 0 is noiseless; 1 is Poisson-dominated |
+
+## Known limits
+
+- Recoverable ξ is bounded by the box L and the pixel dx. ξ ≳ L/3 or ξ ≲ few dx will not fit well.
+- Hankel integrals use a finite R<sub>max</sub> and a cosine taper.
+- Island structure factor is a dart-thrown disk toy.
+- DWBA uses vacuum q and Pyrex-like n from PRB Sec. V as an optical illustration; in-medium q<sub>z</sub>' is omitted.
+- Intensities omit (Nb)², area, and flux — shapes only.
+- The rebuilt map is statistically equivalent (approximately), never a phase retrieval of z(x,y).

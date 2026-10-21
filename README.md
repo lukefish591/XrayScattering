@@ -41,6 +41,15 @@ python 01_kinematics.py
 
 Explorations of surfaces and correlation functions: [`explorations/`](explorations/README.md).
 
+Live two-panel toy (surface + simulated detector) in the browser:
+
+```bash
+python -m app
+# or: panel serve app/main.py --port 5009
+```
+
+Opens at http://127.0.0.1:5009 . Everything in the app is **illustrative**, not measured data.
+
 Jupyter (optional):
 
 ```bash
@@ -51,8 +60,8 @@ jupyter lab
 
 | Path | Purpose |
 | --- | --- |
-| `src/xray_scattering/` | Installable package (environment check only for now) |
-| `tests/` | Smoke tests that the scientific stack imports |
+| `src/xray_scattering/` | Installable package: env check plus `sim/` (surface, Born/DWBA toys, invert) |
+| `tests/` | Env smoke tests plus surface / Born / invert checks |
 | `docs/papers/` | PRB 1988 and Physica A 1996 PDFs |
 | `docs/paper-takeaways.md` | Reading notes for both papers |
 | `docs/paper-equations.md` | Working equation sheet |
@@ -60,6 +69,7 @@ jupyter lab
 | `docs/maths/` | Maths primer (9 chapters + numeric checks) |
 | `course/` | Course toys (`docs/course/`; run from this symlink) |
 | `explorations/` | Illustrative surface / C(R) / scattering diagrams |
+| `app/` | Panel browser toy: live surface + simulated lab |
 | `docs/experiment-questionnaire.md` | Geometry / sample questions before modelling |
 | `docs/context/` | Extra experiment notes you add |
 | `data/experimental/` | Measured data you provide later (gitignored) |
