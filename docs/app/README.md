@@ -18,6 +18,14 @@ panel serve app/main.py --port 5009 --address 0.0.0.0
 
 Then open http://127.0.0.1:5009 . First paint is typically well under a second at the default grid N=96.
 
+## On-page explanations
+
+Every control and plot has a **one-line blurb** (always visible) and a collapsed **More about …** accordion. Opening an accordion shows: what the quantity is, a defining equation, how it enters the scattering formula, what to watch when you move the slider, and the toy’s limits.
+
+Equations are `pn.pane.LaTeX` with **MathJax** (Bokeh’s bundled `bokeh-mathjax`). `python -m app` serves with `inline=True` so the MathJax JS is not fetched from a CDN. Display math uses `$$...$$`; inline uses `\(...\)`. Opening an accordion does **not** recompute the surface — explanation panes are static.
+
+The header also shows a notation line (inline σ, ξ, h, C(R)) plus the Born S<sub>diff</sub> display equation (PRB (2.28b), constants dropped).
+
 ## What you are looking at
 
 **Left — truth.** FFT-filtered Gaussian field with a chosen isotropic C(R). Families:

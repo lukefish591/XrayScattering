@@ -22,13 +22,19 @@ import matplotlib.pyplot as plt
 import numpy as np
 import panel as pn
 
+try:
+    from app.explain import explain_block, with_explain
+except ImportError:  # panel serve app/main.py
+    from explain import explain_block, with_explain
 from xray_scattering.sim.analysis import analyse
 from xray_scattering.sim.correlations import g_of_C
 from xray_scattering.sim.forward import simulate_measurement
 from xray_scattering.sim.params import MeasureParams, SurfaceParams, params_to_json
 from xray_scattering.sim.surface import generate_surface
 
-pn.extension(design="native")
+# MathJax must be loaded in the first extension() call. Bokeh ships
+# bokeh-mathjax.min.js; pn.serve(..., inline=True) avoids a CDN.
+pn.extension("mathjax", design="native")
 
 BANNER = (
     "ILLUSTRATIVE TOY — not your sample, not measured data. "
@@ -325,46 +331,72 @@ def make_app():
 
     left = pn.Column(
         pn.pane.Markdown("### Surface (truth)"),
-        w["fam"],
-        w["sigma"],
-        w["xi"],
-        w["h"],
-        w["N"],
-        w["L"],
-        pn.Row(w["seed"], w["reroll"]),
-        w["islands"],
-        w["phi"],
-        w["delta"],
-        w["iR"],
-        w["idd"],
+        with_explain(w["fam"], "family"),
+        with_explain(w["sigma"], "sigma"),
+        with_explain(w["xi"], "xi"),
+        with_explain(w["h"], "h"),
+        with_explain(w["N"], "N"),
+        with_explain(w["L"], "L"),
+        with_explain(pn.Row(w["seed"], w["reroll"]), "seed"),
+        with_explain(w["islands"], "islands"),
+        with_explain(w["phi"], "phi"),
+        with_explain(w["delta"], "delta"),
+        with_explain(w["iR"], "island_R"),
+        with_explain(w["idd"], "island_d"),
         left_map,
+        explain_block("heatmap"),
         left_c,
+        explain_block("CR"),
+        explain_block("gR"),
+        explain_block("psd"),
         sizing_mode="stretch_width",
     )
     right = pn.Column(
         pn.pane.Markdown("### Toy lab measurement"),
-        w["wav"],
-        w["alpha"],
-        w["scan"],
-        w["npts"],
-        w["rock"],
-        w["dq"],
-        w["xic"],
-        w["foot"],
-        w["dwba"],
-        w["noise"],
-        w["pix"],
+        with_explain(w["wav"], "wavelength"),
+        with_explain(w["alpha"], "alpha"),
+        with_explain(w["scan"], "scan"),
+        with_explain(w["npts"], "npts"),
+        with_explain(w["rock"], "rock"),
+        with_explain(w["dq"], "dq"),
+        with_explain(w["xic"], "xic"),
+        with_explain(w["foot"], "foot"),
+        with_explain(w["dwba"], "dwba"),
+        with_explain(w["noise"], "noise"),
+        with_explain(w["pix"], "pix"),
         right_det,
+        explain_block("detector"),
         right_c,
+        explain_block("fit_curves"),
         right_map,
+        explain_block("rebuild"),
         table,
+        explain_block("fit_table"),
         w["export"],
         w["json_box"],
+        explain_block("json"),
         sizing_mode="stretch_width",
+    )
+    notation_inline = pn.pane.LaTeX(
+        r"Notation (inline): \(\sigma\) rms height, \(\xi\) cutoff, "
+        r"\(h\) Hurst, \(C(R)=\langle z(R)z(0)\rangle\).",
+        renderer="mathjax",
+        sizing_mode="stretch_width",
+        styles={"font-size": "16px"},
+    )
+    notation_display = pn.pane.LaTeX(
+        r"$$S_{\mathrm{diff}}\propto"
+        r"\frac{e^{-q_z^{2}\sigma^{2}}}{q_z^{2}}"
+        r"\int_0^{\infty} R\,dR\,J_0(q_\parallel R)\bigl(e^{q_z^{2}C}-1\bigr)$$",
+        renderer="mathjax",
+        sizing_mode="stretch_width",
+        styles={"font-size": "16px"},
     )
     return pn.Column(
         pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}"),
         w["status"],
+        notation_inline,
+        notation_display,
         pn.Row(left, right, sizing_mode="stretch_width"),
         sizing_mode="stretch_width",
     )
@@ -378,6 +410,7 @@ def serve(port: int = 5009, show: bool = False, **kwargs):
         show=show,
         title="X-ray scattering toy",
         address="0.0.0.0",
+        inline=True,
         **kwargs,
     )
 
