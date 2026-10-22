@@ -63,6 +63,32 @@ The lower-right map is a **random-phase rebuild** from the fitted C(R). Scatteri
 
 Session JSON in the box is for reproducing sliders; it is not saved to disk unless you copy it.
 
+## Diagnostic sweep
+
+A **Diagnostic sweep** tab next to **Live view** keeps the two-column layout usable. It **locks** the current left-hand surface (σ, ξ, h, family, N, L, seed, islands) and walks **one measurement knob at a time**. Click **Run sweep** — sliders do not start it, and the main view is not recomputed. Results stay cached until you run again.
+
+Swept knobs (log or linear, ~6–12 points): coherence ξ_coh, resolution Δq, noise mix, incidence α, scan type (discrete), and rocking range. `qz_min`/`qz_max` are **derived**, not live controls. N stays at the current grid (capped at 96 in WASM).
+
+Each point reuses the live forward model + fit. Scores (illustrative, **not** z(x,y) RMSE):
+
+- |σ̂−σ|/σ, |ξ̂−ξ|/ξ, |ĥ−h|
+- RMS of log C_fit vs C_true (RMS of C is recorded as a sanity check)
+
+The **knee** is the first point from the good end where |Δξ|/ξ exceeds a threshold (default 10%). A summary names which swept quantity is closest to, or past, that knee at the **current** settings — the limiter for this surface.
+
+**Specular** has no q∥: ξ and h are **unidentified**. The live table’s auxiliary noiseless rocking kernel is labelled a **cheat**, not a recovery.
+
+Headless (no UI), from `xray-scattering/` with `PYTHONPATH=src`:
+
+```bash
+python -m xray_scattering.sim.sweep --n-grid 8 --axes xi_coh,dq,noise,alpha_deg,scan,rock_range_deg
+python -m xray_scattering.sim.sweep --axes xi_coh --json   # coherence only, JSON
+```
+
+In the app, open the section, leave axes at `xi_coh` (or pick more), set knee / points, click **Run sweep**. WASM: one axis × 6 points; a full grid is slow.
+
+The **Show explanations** toggle still hides every blurb and More-about accordion, including the sweep copy.
+
 ## Parameter guide (defaults)
 
 | Control | Default | Role |

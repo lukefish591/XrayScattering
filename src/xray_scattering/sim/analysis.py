@@ -7,7 +7,7 @@ from scipy.optimize import curve_fit
 
 from xray_scattering.sim.correlations import correlation_function
 from xray_scattering.sim.hankel import cosine_taper, hankel0, inverse_hankel0
-from xray_scattering.sim.params import SurfaceParams
+from xray_scattering.sim.params import MeasureParams, SurfaceParams
 from xray_scattering.sim.surface import Surface, generate_field
 
 
@@ -107,6 +107,61 @@ def fit_self_affine(qpar, intensity, qz: float, Rmax: float, p0: SurfaceParams):
         perr = np.array([np.nan, np.nan, np.nan])
     names = ("sigma", "xi", "h")
     return {n: (float(v), float(e)) for n, v, e in zip(names, popt, perr)}
+
+
+@dataclass
+class FitLine:
+    """q∥ line the live app feeds to the self-affine fitter.
+
+    Specular has no q∥: unidentified_xi_h is True and used_aux_rocking
+    means the intensities came from a noiseless rocking kernel (a cheat,
+    not a recovery from the specular scan).
+    """
+
+    qpar: np.ndarray
+    intensity: np.ndarray
+    qz_ref: float
+    scan: str
+    used_aux_rocking: bool
+    unidentified_xi_h: bool
+
+
+def fit_line_from_measurement(surface: Surface, m: MeasureParams) -> FitLine:
+    """Same forward+line selection as the live two-column view."""
+    from xray_scattering.sim.forward import simulate_measurement
+
+    det = simulate_measurement(surface, m)
+    if det.scan == "qmap":
+        mid = det.intensity.shape[0] // 2
+        return FitLine(
+            qpar=np.asarray(det.x, dtype=float),
+            intensity=np.asarray(det.intensity[mid], dtype=float),
+            qz_ref=float(det.y[mid]),
+            scan="qmap",
+            used_aux_rocking=False,
+            unidentified_xi_h=False,
+        )
+    if det.scan == "specular":
+        aux = simulate_measurement(
+            surface,
+            MeasureParams(**{**m.__dict__, "scan": "rocking", "n_pts": 61, "noise": 0.0}),
+        )
+        return FitLine(
+            qpar=np.abs(aux.qpar),
+            intensity=np.asarray(aux.intensity, dtype=float),
+            qz_ref=aux.qz_ref,
+            scan="specular",
+            used_aux_rocking=True,
+            unidentified_xi_h=True,
+        )
+    return FitLine(
+        qpar=np.abs(det.qpar),
+        intensity=np.asarray(det.intensity, dtype=float),
+        qz_ref=det.qz_ref,
+        scan=det.scan,
+        used_aux_rocking=False,
+        unidentified_xi_h=False,
+    )
 
 
 def rebuild_from_C(C_of_R, N: int, dx: float, seed: int):

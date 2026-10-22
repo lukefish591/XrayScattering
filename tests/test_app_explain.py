@@ -44,6 +44,13 @@ def test_make_app_still_builds():
     app = make_app()
     n_acc = sum(1 for obj in app.select(pn.Accordion))
     assert n_acc == len(ITEMS)
+    names = [getattr(obj, "name", "") for obj in app.select()]
+    assert "diagnostic-sweep" in names
+    tabs = list(app.select(pn.Tabs))
+    assert tabs
+    titles = " ".join(str(getattr(t, "objects", t)) for t in tabs)
+    assert "diagnostic-sweep" in names or "Diagnostic" in titles
+    assert any(getattr(b, "name", "") == "Run sweep" for b in app.select(pn.widgets.Button))
     n_tex_top = sum(1 for obj in app.select(pn.pane.LaTeX))
     assert n_tex_top >= 1  # header notation; accordion LaTeX is inside collapsed cards
 

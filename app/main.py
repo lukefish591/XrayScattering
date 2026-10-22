@@ -32,11 +32,12 @@ try:
     from app.explain import explain_block, with_explain
 except ImportError:  # panel serve app/main.py
     from explain import explain_block, with_explain
-from xray_scattering.sim.analysis import analyse
+from xray_scattering.sim.analysis import analyse, fit_line_from_measurement
 from xray_scattering.sim.correlations import g_of_C
 from xray_scattering.sim.forward import simulate_measurement
 from xray_scattering.sim.params import MeasureParams, SurfaceParams, params_to_json
 from xray_scattering.sim.surface import generate_surface
+from xray_scattering.sim.sweep import AXES, plot_report, run_diagnostic_sweep
 
 # MathJax must be loaded in the first extension() call. Bokeh ships
 # bokeh-mathjax.min.js; pn.serve(..., inline=True) avoids a CDN.
@@ -180,24 +181,8 @@ def make_app():
         mp = measure_params()
         surf = _surface_cached(sp.cache_key())
         det = simulate_measurement(surf, mp)
-        if det.scan == "qmap":
-            qpar_fit = det.x
-            mid = det.intensity.shape[0] // 2
-            I_fit = det.intensity[mid]
-            qz_ref = float(det.y[mid])
-        elif det.scan == "specular":
-            aux = simulate_measurement(
-                surf,
-                MeasureParams(**{**mp.__dict__, "scan": "rocking", "n_pts": 61, "noise": 0.0}),
-            )
-            qpar_fit = np.abs(aux.qpar)
-            I_fit = aux.intensity
-            qz_ref = aux.qz_ref
-        else:
-            qpar_fit = np.abs(det.qpar)
-            I_fit = det.intensity
-            qz_ref = det.qz_ref
-        an = analyse(surf, qpar_fit, I_fit, qz_ref)
+        line = fit_line_from_measurement(surf, mp)
+        an = analyse(surf, line.qpar, line.intensity, line.qz_ref)
 
         x = surf.x
         left_map.object = _heatmap(surf.z, x, "True z(x,y) — illustrative")
@@ -281,6 +266,11 @@ def make_app():
             + "</table>"
             f"<p style='font-size:12px'>{an.note}</p>"
         )
+        if line.unidentified_xi_h:
+            html += (
+                "<p style='font-size:12px'><b>Specular has no q∥ — ξ and h are unidentified.</b> "
+                "The auxiliary noiseless rocking kernel is a <i>cheat</i>, not a recovery.</p>"
+            )
         table.object = html
         payload = params_to_json(sp, mp)
         w["json_box"].value = json.dumps(payload, indent=2)
@@ -346,6 +336,99 @@ def make_app():
     w["export"].on_click(copy_json)
 
     refresh()
+
+    # Diagnostic sweep: locked surface, Run only (not on slider ticks).
+    sweep_cache: dict = {"report": None, "fig": None}
+    hold_ideal = pn.widgets.Checkbox(
+        name="Hold other knobs at ideal (noiseless, Δq=0, ξ_coh=2000 Å, rocking, no footprint)",
+        value=True,
+    )
+    knee_w = pn.widgets.FloatSlider(
+        name="knee |Δξ|/ξ", start=0.05, end=0.30, step=0.01, value=0.10
+    )
+    ngrid_w = pn.widgets.IntSlider(
+        name="points per axis",
+        start=6,
+        end=12,
+        step=1,
+        value=6 if in_pyodide() else 8,
+    )
+    axes_w = pn.widgets.MultiChoice(
+        name="axes to sweep",
+        options=list(AXES),
+        value=["xi_coh"],
+        max_items=len(AXES),
+    )
+    run_sweep_btn = pn.widgets.Button(
+        name="Run sweep", button_type="primary", width=160
+    )
+    sweep_status = pn.pane.Markdown(
+        "Diagnostic sweep is cached until you click **Run sweep**. "
+        "It does not recompute the two-column view. Illustrative.",
+        sizing_mode="stretch_width",
+        name="sweep-status",
+    )
+    sweep_summary = pn.pane.Markdown("", sizing_mode="stretch_width", name="sweep-limiter")
+    sweep_plot = pn.pane.Matplotlib(
+        dpi=90, tight=True, sizing_mode="stretch_width", name="sweep-plots"
+    )
+    qrange_note = pn.pane.Markdown(
+        "qz_min / qz_max are **derived** (not a live control). "
+        "`rock_range_deg` is the optional q-window sweep for rocking. "
+        "N stays at the current grid (capped at 96 in WASM). "
+        "Scores are |σ̂−σ|/σ, |ξ̂−ξ|/ξ, |ĥ−h| and RMS log C(R) — **not** z RMSE. "
+        "Specular points flag ξ/h as unidentified; the auxiliary rocking kernel is a cheat.",
+        sizing_mode="stretch_width",
+    )
+
+    def _run_sweep(_=None):
+        t0 = time.perf_counter()
+        sp = surface_params()
+        if in_pyodide():
+            sp = SurfaceParams(**{**sp.__dict__, "N": min(int(sp.N), 96)})
+        surf = _surface_cached(sp.cache_key())
+        mp = measure_params()
+        axes = tuple(axes_w.value) or ("xi_coh",)
+        n_jobs_est = max(1, int(ngrid_w.value)) * len(axes)
+        sweep_status.object = (
+            f"Running diagnostic sweep on locked surface "
+            f"(N={sp.N}, ~{n_jobs_est} forward+fit calls)…"
+        )
+        last_push = {"i": -1}
+
+        def progress(i, n, axis, val):
+            if i == last_push["i"]:
+                return
+            last_push["i"] = i
+            sweep_status.object = (
+                f"Sweeping **{axis}** = `{val}` ({i}/{n}) — illustrative, not z RMSE"
+            )
+
+        try:
+            report = run_diagnostic_sweep(
+                surf,
+                measure=mp,
+                hold_ideal=bool(hold_ideal.value),
+                knee_thresh=float(knee_w.value),
+                n_grid=int(ngrid_w.value),
+                axes=axes,
+                progress=progress,
+            )
+        except Exception as exc:
+            sweep_status.object = f"Sweep failed: {exc}"
+            return
+        fig = plot_report(report)
+        sweep_cache["report"] = report
+        sweep_cache["fig"] = fig
+        sweep_plot.object = fig
+        sweep_summary.object = f"**{report.summary}**"
+        dt = time.perf_counter() - t0
+        sweep_status.object = (
+            f"Sweep cached ({dt:.1f}s, {len(axes)} axis/axes). "
+            "Main view was not recomputed. Click Run sweep to refresh. Illustrative."
+        )
+
+    run_sweep_btn.on_click(_run_sweep)
 
     explain_panes: list = []
 
@@ -431,11 +514,26 @@ def make_app():
 
     show_ex.param.watch(_set_explain_visible, "value")
 
+    explain_panes.append(qrange_note)
+    diag_body = pn.Column(
+        _explain("sweep"),
+        qrange_note,
+        pn.Row(run_sweep_btn, hold_ideal),
+        pn.Row(knee_w, ngrid_w),
+        axes_w,
+        sweep_status,
+        sweep_summary,
+        sweep_plot,
+        sizing_mode="stretch_width",
+        name="diagnostic-sweep",
+    )
+
     wasm_note = ""
     if in_pyodide():
         wasm_note = (
             "\n\nRunning in **WebAssembly** in this browser. Grid size N is capped at 96 "
-            "and updates are slower than the local Panel server (python -m app)."
+            "and updates are slower than the local Panel server (python -m app). "
+            "A full diagnostic sweep is slow in WASM — run one axis (coherence) with 6 points."
         )
     return pn.Column(
         pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}{wasm_note}"),
@@ -443,7 +541,11 @@ def make_app():
         w["status"],
         notation_inline,
         notation_display,
-        pn.Row(left, right, sizing_mode="stretch_width"),
+        pn.Tabs(
+            ("Live view", pn.Row(left, right, sizing_mode="stretch_width")),
+            ("Diagnostic sweep", diag_body),
+            sizing_mode="stretch_width",
+        ),
         pn.pane.Markdown(f"---\n{FOOTER}"),
         sizing_mode="stretch_width",
     )

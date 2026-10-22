@@ -420,6 +420,16 @@ ITEMS: dict[str, Item] = {
         slider="It should look statistically like the left map (same blob size) but the hills are elsewhere. If the fit is bad, the blob size is wrong too.",
         limits="Uses fitted self-affine C even when the truth was capillary or had islands. Seed is original+3 so it cannot accidentally match.",
     ),
+    "sweep": Item(
+        title="More about the diagnostic sweep",
+        blurb="Locks the current left-hand surface and sweeps one measurement knob at a time. Scores fitted C(R) and (σ, ξ, h) against the true surface — never RMSE of a rebuilt z(x,y). Click Run sweep; sliders do not trigger it.",
+        what="Scattering measures intensity, not phase of z̃, so there is no unique z(x,y) to score against (ch. 3–5). The honest accuracy measures are relative errors on the isotropic parameters and the shape of C(R) (or S(q∥)) over the measured window. The knee is the first grid point (walking from the good end) where |Δξ|/ξ exceeds a threshold (default 10%). The limiter is whichever swept quantity is closest to, or past, that knee at the current settings.",
+        eq=r"$$e_\sigma=\lvert\hat\sigma-\sigma\rvert/\sigma,\quad e_\xi=\lvert\hat\xi-\xi\rvert/\xi,\quad e_h=\lvert\hat h-h\rvert,\quad \mathrm{RMS}\log C=\bigl\langle[\ln C_{\mathrm{fit}}-\ln C_{\mathrm{true}}]^{2}\bigr\rangle^{1/2}$$",
+        inline=r"Specular has no \(q_\parallel\): \(\xi\) and \(h\) are unidentified. An auxiliary noiseless rocking kernel in the live table is a cheat, not a recovery from the specular scan.",
+        scattering="Each sweep point reuses the same forward model + fit as the two-column view. Coherence multiplies C by e^{−R/ξ_coh} in the detector only. Resolution convolves I(q). Noise mixes Poisson counts. Incidence sets kinematics (and footprint). Scan type is discrete: rocking/q-map have q∥; specular does not.",
+        slider="Run sweep is a button, not a slider. The surface (σ, ξ, h, family, N, L, seed, islands) is locked at click time. Hold-ideal freezes the other knobs at noiseless / Δq=0 / ξ_coh=2000 Å / rocking while one axis walks. Cached plots stay until you run again; the main view is not recomputed.",
+        limits="Illustrative, not experimental data. qz_min/qz_max are derived, not swept as live controls; rock_range_deg is the optional q-window. N is the current grid (≤96 in WASM). A full 6-axis × 8-point sweep is tens of forward+fit calls and is slow in Pyodide — pick one axis (coherence) there.",
+    ),
     "json": Item(
         title="More about session JSON",
         blurb="Snapshot of the sliders for reproducibility. Session only — nothing is written to disk unless you copy it.",
