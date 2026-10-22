@@ -12,12 +12,18 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+_HERE = Path(__file__).resolve().parent
+for _extra in (_HERE, _HERE / "src", _HERE.parent / "src"):
+    _s = str(_extra)
+    if _s not in sys.path:
+        sys.path.insert(0, _s)
 
 import matplotlib
 
-matplotlib.use("Agg")
+try:
+    matplotlib.use("Agg")
+except Exception:
+    pass
 import matplotlib.pyplot as plt
 import numpy as np
 import panel as pn
@@ -40,6 +46,14 @@ BANNER = (
     "ILLUSTRATIVE TOY — not your sample, not measured data. "
     "The rebuilt map is a random-phase draw from the fitted C(R); it is not the original surface."
 )
+FOOTER = (
+    "Illustrative masters-project toy — **not a Cardsharpener product**, "
+    "not measured data, and not your sample."
+)
+
+
+def in_pyodide() -> bool:
+    return sys.platform == "emscripten" or "pyodide" in sys.modules
 
 
 def _sliders():
@@ -51,7 +65,8 @@ def _sliders():
     sigma = pn.widgets.FloatSlider(name="σ (Å)", start=1.0, end=12.0, step=0.25, value=5.0)
     xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
-    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=192, step=16, value=96)
+    n_end = 96 if in_pyodide() else 192
+    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=n_end, step=16, value=96)
     L = pn.widgets.FloatSlider(name="L (Å)", start=192.0, end=768.0, step=32.0, value=384.0)
     seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000)
     reroll = pn.widgets.Button(name="Re-roll seed", button_type="primary")
@@ -280,6 +295,9 @@ def make_app():
     debounce_handle = {"h": None}
 
     def schedule_refresh(*_a, **_k):
+        if in_pyodide():
+            refresh()
+            return
         try:
             from tornado.ioloop import IOLoop
 
@@ -413,13 +431,20 @@ def make_app():
 
     show_ex.param.watch(_set_explain_visible, "value")
 
+    wasm_note = ""
+    if in_pyodide():
+        wasm_note = (
+            "\n\nRunning in **WebAssembly** in this browser. Grid size N is capped at 96 "
+            "and updates are slower than the local Panel server (python -m app)."
+        )
     return pn.Column(
-        pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}"),
+        pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}{wasm_note}"),
         show_ex,
         w["status"],
         notation_inline,
         notation_display,
         pn.Row(left, right, sizing_mode="stretch_width"),
+        pn.pane.Markdown(f"---\n{FOOTER}"),
         sizing_mode="stretch_width",
     )
 

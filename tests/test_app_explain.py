@@ -48,6 +48,20 @@ def test_make_app_still_builds():
     assert n_tex_top >= 1  # header notation; accordion LaTeX is inside collapsed cards
 
 
+def test_footer_marks_not_cardsharpener():
+    from app.main import FOOTER, in_pyodide, make_app
+
+    assert "not a Cardsharpener product" in FOOTER
+    assert in_pyodide() is False
+    app = make_app()
+    md = " ".join(
+        getattr(obj, "object", "") or ""
+        for obj in app.select()
+        if getattr(obj, "object", None) and isinstance(getattr(obj, "object"), str)
+    )
+    assert "not a Cardsharpener product" in md
+
+
 def test_toggle_hides_explanations_without_recompute():
     import panel as pn
     from app.main import _surface_cached, make_app

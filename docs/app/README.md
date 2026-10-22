@@ -28,6 +28,19 @@ Equations are `pn.pane.LaTeX` with **MathJax** (Bokeh’s bundled `bokeh-mathjax
 
 The header also shows a notation line (inline σ, ξ, h, C(R)) plus the Born S<sub>diff</sub> display equation (PRB (2.28b), constants dropped).
 
+The page footer states this is an **illustrative masters-project toy, not a Cardsharpener product**.
+
+## Hosting
+
+A static **Pyodide** build runs the same UI in the browser (no Python server). Intended public host: `https://xray.cardsharpener.com`, as a **separate** Cloudflare assets project (`xray-scattering`), not the cardsharpner Worker.
+
+```bash
+bash web/build.sh          # or: python -m app.build_static
+cd web/dist && python -m http.server 8010
+```
+
+Packages pulled in-browser: numpy, scipy, matplotlib, bokeh, panel (plus Pyodide from jsDelivr). Grid N is capped at 96 in WASM. Cold load is ~45–50 MB download / ~120 MB unpacked; slider updates ~2 s versus ~0.3 s native. Full deploy steps (wrangler, custom domain, DNS, WASM headers): [`web/README.md`](../../web/README.md). **Do not** attach this app to the production site Worker, Stripe, or KV.
+
 ## What you are looking at
 
 **Left — truth.** FFT-filtered Gaussian field with a chosen isotropic C(R). Families:

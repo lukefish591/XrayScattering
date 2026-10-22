@@ -50,6 +50,13 @@ python -m app
 
 Opens at http://127.0.0.1:5009 . Everything in the app is **illustrative**, not measured data.
 
+Static in-browser build (Pyodide; for `xray.cardsharpener.com`):
+
+```bash
+bash web/build.sh
+cd web/dist && python -m http.server 8010
+```
+
 Jupyter (optional):
 
 ```bash
@@ -70,6 +77,7 @@ jupyter lab
 | `course/` | Course toys (`docs/course/`; run from this symlink) |
 | `explorations/` | Illustrative surface / C(R) / scattering diagrams |
 | `app/` | Panel browser toy: live surface + simulated lab |
+| `web/` | Pyodide convert script, wrangler config, static dist (gitignored) |
 | `docs/experiment-questionnaire.md` | Geometry / sample questions before modelling |
 | `docs/context/` | Extra experiment notes you add |
 | `data/experimental/` | Measured data you provide later (gitignored) |

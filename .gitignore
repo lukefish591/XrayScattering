@@ -9,6 +9,10 @@ __pycache__/
 dist/
 build/
 .pytest_cache/
+
+# Pyodide convert staging and output (rebuild with bash web/build.sh)
+web/stage/
+web/dist/
 .coverage
 htmlcov/
 .mypy_cache/
