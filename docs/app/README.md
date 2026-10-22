@@ -20,7 +20,9 @@ Then open http://127.0.0.1:5009 . First paint is typically well under a second a
 
 ## On-page explanations
 
-Every control and plot has a **one-line blurb** (always visible) and a collapsed **More about …** accordion. Opening an accordion shows: what the quantity is, a defining equation, how it enters the scattering formula, what to watch when you move the slider, and the toy’s limits.
+A **Show explanations** checkbox at the top of the page (on by default) hides every blurb and **More about …** accordion without recomputing the surface; uncheck it for a clean controls-and-plots view.
+
+Every control and plot has a **one-line blurb** (when explanations are shown) and a collapsed **More about …** accordion. Opening an accordion shows: what the quantity is, a defining equation, how it enters the scattering formula, what to watch when you move the slider, and the toy’s limits.
 
 Equations are `pn.pane.LaTeX` with **MathJax** (Bokeh’s bundled `bokeh-mathjax`). `python -m app` serves with `inline=True` so the MathJax JS is not fetched from a CDN. Display math uses `$$...$$`; inline uses `\(...\)`. Opening an accordion does **not** recompute the surface — explanation panes are static.
 

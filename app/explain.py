@@ -92,11 +92,21 @@ def explain_block(key: str) -> pn.Column:
         margin=(2, 0, 0, 0),
         stylesheets=[ACCORDION_CSS],
     )
-    return pn.Column(blurb, acc, margin=(0, 0, 8, 0), sizing_mode="stretch_width")
+    return pn.Column(
+        blurb,
+        acc,
+        margin=(0, 0, 8, 0),
+        sizing_mode="stretch_width",
+        css_classes=["explain-ui"],
+        name=f"explain-{key}",
+    )
 
 
-def with_explain(widget, key: str) -> pn.Column:
-    return pn.Column(widget, explain_block(key), sizing_mode="stretch_width")
+def with_explain(widget, key: str, sink: list | None = None) -> pn.Column:
+    block = explain_block(key)
+    if sink is not None:
+        sink.append(block)
+    return pn.Column(widget, block, sizing_mode="stretch_width")
 
 
 ITEMS: dict[str, Item] = {

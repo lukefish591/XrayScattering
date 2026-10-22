@@ -46,3 +46,28 @@ def test_make_app_still_builds():
     assert n_acc == len(ITEMS)
     n_tex_top = sum(1 for obj in app.select(pn.pane.LaTeX))
     assert n_tex_top >= 1  # header notation; accordion LaTeX is inside collapsed cards
+
+
+def test_toggle_hides_explanations_without_recompute():
+    import panel as pn
+    from app.main import _surface_cached, make_app
+
+    app = make_app()
+    before = _surface_cached.cache_info()
+    boxes = [b for b in app.select(pn.widgets.Checkbox) if b.name == "Show explanations"]
+    assert len(boxes) == 1
+    toggle = boxes[0]
+    blocks = [c for c in app.select(pn.Column) if "explain-ui" in (c.css_classes or [])]
+    assert len(blocks) == len(ITEMS)
+    assert all(b.visible for b in blocks)
+
+    toggle.value = False
+    after_off = _surface_cached.cache_info()
+    assert all(not b.visible for b in blocks)
+    assert after_off.misses == before.misses
+    assert after_off.currsize == before.currsize
+
+    toggle.value = True
+    after_on = _surface_cached.cache_info()
+    assert all(b.visible for b in blocks)
+    assert after_on.misses == before.misses

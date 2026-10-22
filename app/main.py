@@ -329,52 +329,64 @@ def make_app():
 
     refresh()
 
+    explain_panes: list = []
+
+    def _explain(key: str):
+        block = explain_block(key)
+        explain_panes.append(block)
+        return block
+
+    def _with(widget, key: str):
+        return with_explain(widget, key, sink=explain_panes)
+
+    show_ex = pn.widgets.Checkbox(name="Show explanations", value=True)
+
     left = pn.Column(
         pn.pane.Markdown("### Surface (truth)"),
-        with_explain(w["fam"], "family"),
-        with_explain(w["sigma"], "sigma"),
-        with_explain(w["xi"], "xi"),
-        with_explain(w["h"], "h"),
-        with_explain(w["N"], "N"),
-        with_explain(w["L"], "L"),
-        with_explain(pn.Row(w["seed"], w["reroll"]), "seed"),
-        with_explain(w["islands"], "islands"),
-        with_explain(w["phi"], "phi"),
-        with_explain(w["delta"], "delta"),
-        with_explain(w["iR"], "island_R"),
-        with_explain(w["idd"], "island_d"),
+        _with(w["fam"], "family"),
+        _with(w["sigma"], "sigma"),
+        _with(w["xi"], "xi"),
+        _with(w["h"], "h"),
+        _with(w["N"], "N"),
+        _with(w["L"], "L"),
+        _with(pn.Row(w["seed"], w["reroll"]), "seed"),
+        _with(w["islands"], "islands"),
+        _with(w["phi"], "phi"),
+        _with(w["delta"], "delta"),
+        _with(w["iR"], "island_R"),
+        _with(w["idd"], "island_d"),
         left_map,
-        explain_block("heatmap"),
+        _explain("heatmap"),
         left_c,
-        explain_block("CR"),
-        explain_block("gR"),
-        explain_block("psd"),
+        _explain("CR"),
+        _explain("gR"),
+        _explain("psd"),
         sizing_mode="stretch_width",
     )
     right = pn.Column(
         pn.pane.Markdown("### Toy lab measurement"),
-        with_explain(w["wav"], "wavelength"),
-        with_explain(w["alpha"], "alpha"),
-        with_explain(w["scan"], "scan"),
-        with_explain(w["npts"], "npts"),
-        with_explain(w["rock"], "rock"),
-        with_explain(w["dq"], "dq"),
-        with_explain(w["xic"], "xic"),
-        with_explain(w["foot"], "foot"),
-        with_explain(w["dwba"], "dwba"),
-        with_explain(w["noise"], "noise"),
-        with_explain(w["pix"], "pix"),
+        _with(w["wav"], "wavelength"),
+        _with(w["alpha"], "alpha"),
+        _with(w["scan"], "scan"),
+        _with(w["npts"], "npts"),
+        _with(w["rock"], "rock"),
+        _with(w["dq"], "dq"),
+        _with(w["xic"], "xic"),
+        _with(w["foot"], "foot"),
+        _with(w["dwba"], "dwba"),
+        _with(w["noise"], "noise"),
+        _with(w["pix"], "pix"),
         right_det,
-        explain_block("detector"),
+        _explain("detector"),
         right_c,
-        explain_block("fit_curves"),
+        _explain("fit_curves"),
         right_map,
-        explain_block("rebuild"),
+        _explain("rebuild"),
         table,
-        explain_block("fit_table"),
+        _explain("fit_table"),
         w["export"],
         w["json_box"],
-        explain_block("json"),
+        _explain("json"),
         sizing_mode="stretch_width",
     )
     notation_inline = pn.pane.LaTeX(
@@ -392,8 +404,18 @@ def make_app():
         sizing_mode="stretch_width",
         styles={"font-size": "16px"},
     )
+    explain_panes.extend([notation_inline, notation_display])
+
+    def _set_explain_visible(*_a, **_k):
+        vis = bool(show_ex.value)
+        for pane in explain_panes:
+            pane.visible = vis
+
+    show_ex.param.watch(_set_explain_visible, "value")
+
     return pn.Column(
         pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}"),
+        show_ex,
         w["status"],
         notation_inline,
         notation_display,
