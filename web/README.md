@@ -43,7 +43,7 @@ First visit also pulls Pyodide 0.29.3, numpy/scipy/matplotlib (and deps), plus P
 - Download (CDN file bytes): ~45–50 MB (scipy wheel ~13 MB, matplotlib ~6.7 MB, numpy ~3.1 MB, `pyodide.asm.wasm` ~8.6 MB, stdlib zip ~2.4 MB, Panel/Bokeh/MathJax JS+wheels ~8 MB, plus origin HTML).
 - Unpacked in the browser: ~120 MB (scipy unzip ~46 MB, matplotlib ~16 MB, numpy ~11 MB, OpenBLAS ~6.5 MB, stdlib ~9 MB, wasm ~8.6 MB, rest of the stack).
 
-In-app **Update** line at default N=96: **0.58 s** on first Python refresh after WASM was up; **2.07 s** after moving σ (5→7 Å). Native `python -m app` is ~**0.3 s** at the same N. First Pyodide install was not timed with the Performance API; wait for plots on a cold cache is much longer than 2 s (tens of seconds to a couple of minutes).
+In-app **Update** line at default N=96: **0.58 s** on first Python refresh after WASM was up; **2.07 s** after moving σ (5→7 Å). Native `python -m app` is ~**0.3 s** at the same N. Cold first load in Chrome on this VM (navigation to plots visible) was **~99 s** (13:31:14–13:32:53).
 
 ## Deploy (you run this; the agent does not)
 

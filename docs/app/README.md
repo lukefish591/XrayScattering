@@ -39,7 +39,7 @@ bash web/build.sh          # or: python -m app.build_static
 cd web/dist && python -m http.server 8010
 ```
 
-Packages pulled in-browser: numpy, scipy, matplotlib, bokeh, panel (plus Pyodide from jsDelivr). Grid N is capped at 96 in WASM. Cold load is ~45–50 MB download / ~120 MB unpacked; slider updates ~2 s versus ~0.3 s native. Full deploy steps (wrangler, custom domain, DNS, WASM headers): [`web/README.md`](../../web/README.md). **Do not** attach this app to the production site Worker, Stripe, or KV.
+Packages pulled in-browser: numpy, scipy, matplotlib, bokeh, panel (plus Pyodide from jsDelivr). Grid N is capped at 96 in WASM. Cold load is ~45–50 MB download / ~120 MB unpacked and took **~99 s** to plots in Chrome here; slider updates ~2 s versus ~0.3 s native. Full deploy steps (wrangler, custom domain, DNS, WASM headers): [`web/README.md`](../../web/README.md). **Do not** attach this app to the production site Worker, Stripe, or KV.
 
 ## What you are looking at
 
