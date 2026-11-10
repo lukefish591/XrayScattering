@@ -27,6 +27,7 @@ def _stage() -> None:
     shutil.copy2(WEB / "app.py", STAGE / "app.py")
     shutil.copy2(ROOT / "app" / "main.py", STAGE / "main.py")
     shutil.copy2(ROOT / "app" / "explain.py", STAGE / "explain.py")
+    shutil.copy2(ROOT / "app" / "theme.py", STAGE / "theme.py")
     pkg = STAGE / "xray_scattering"
     pkg.mkdir()
     shutil.copy2(ROOT / "src" / "xray_scattering" / "__init__.py", pkg / "__init__.py")
@@ -41,6 +42,7 @@ def _resource_args() -> list[str]:
     files = [
         STAGE / "main.py",
         STAGE / "explain.py",
+        STAGE / "theme.py",
         STAGE / "xray_scattering" / "__init__.py",
         *sorted((STAGE / "xray_scattering" / "sim").glob("*.py")),
     ]

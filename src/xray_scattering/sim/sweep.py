@@ -17,25 +17,21 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
-from xray_scattering.sim.analysis import (
-    fit_line_from_measurement,
-    fit_self_affine,
-)
+from xray_scattering.sim.analysis import fit_surface
 from xray_scattering.sim.correlations import correlation_function
 from xray_scattering.sim.params import MeasureParams, SurfaceParams
 from xray_scattering.sim.surface import Surface, generate_surface
 
 # Sweeps run from the “good” end toward the degraded end.
-AXES = ("xi_coh", "dq", "noise", "alpha_deg", "scan", "rock_range_deg")
+AXES = ("dq", "noise", "alpha_deg", "qpar_max", "scan")
 
 IDEAL_HOLD = dict(
     noise=0.0,
     dq=0.0,
-    xi_coh=2000.0,
-    scan="rocking",
+    scan="inplane",
     pixel_dq=0.0,
     use_dwba=False,
-    footprint=False,  # fitter does not model 1/sinα; ideal hold turns it off
+    footprint=False,
 )
 
 
@@ -114,66 +110,53 @@ def score_locked_surface(
     surface: Surface,
     measure: MeasureParams,
 ) -> SweepPoint:
-    """Forward model + fit on a locked surface. Does not rebuild z(x,y)."""
-    line = fit_line_from_measurement(surface, measure)
+    """Forward model + joint fit on a locked surface. Does not rebuild z(x,y)."""
     p = surface.params
-    Rmax = max(6.0 * p.xi, 0.4 * p.L)
-    R = np.linspace(0.0, min(Rmax, 0.45 * p.L), 120)
-    C_true = surface.C_of_R(R)
-    if line.unidentified_xi_h:
-        # Aux rocking is recorded as a cheat, not as recovered ξ, h.
-        cheat = fit_self_affine(line.qpar, line.intensity, line.qz_ref, Rmax, p)
-        C_cheat = correlation_function(
-            "gaussian" if p.family == "gaussian" else "self-affine",
-            R,
-            cheat["sigma"][0],
-            cheat["xi"][0],
-            cheat["h"][0],
-        )
-        rms_log, rms = _rms_logC(C_true, C_cheat)
+    f = fit_surface(surface, measure)
+    sigma_hat = f.params["sigma"][0]
+    if f.unidentified_xi_h:
         return SweepPoint(
             axis="",
             value="",
-            rel_sigma=_rel(cheat["sigma"][0], p.sigma),
+            rel_sigma=_rel(sigma_hat, p.sigma),
             rel_xi=float("nan"),
             rel_h=float("nan"),
-            rms_logC=rms_log,
-            rms_C=rms,
+            rms_logC=float("nan"),
+            rms_C=float("nan"),
             unidentified_xi_h=True,
-            used_aux_rocking=True,
-            note=(
-                "Specular has no q∥; ξ and h are unidentified. "
-                "Auxiliary noiseless rocking is a cheat, not a recovery. "
-                f"(cheat |Δξ|/ξ={_rel(cheat['xi'][0], p.xi):.2f})"
-            ),
+            used_aux_rocking=False,
+            note="Specular has no q∥; ξ and h are unidentified. Only σ is recovered (Gaussian heights assumed).",
         )
-    fit = fit_self_affine(line.qpar, line.intensity, line.qz_ref, Rmax, p)
+    Rmax = max(6.0 * p.xi, 0.4 * p.L)
+    R = np.linspace(0.0, min(Rmax, 0.45 * p.L), 120)
+    C_true = surface.C_of_R(R)
     C_fit = correlation_function(
         "gaussian" if p.family == "gaussian" else "self-affine",
         R,
-        fit["sigma"][0],
-        fit["xi"][0],
-        fit["h"][0],
+        sigma_hat,
+        f.params["xi"][0],
+        f.params["h"][0],
     )
     rms_log, rms = _rms_logC(C_true, C_fit)
     return SweepPoint(
         axis="",
         value="",
-        rel_sigma=_rel(fit["sigma"][0], p.sigma),
-        rel_xi=_rel(fit["xi"][0], p.xi),
-        rel_h=abs(fit["h"][0] - p.h),
+        rel_sigma=_rel(sigma_hat, p.sigma),
+        rel_xi=_rel(f.params["xi"][0], p.xi),
+        rel_h=abs(f.params["h"][0] - p.h),
         rms_logC=rms_log,
         rms_C=rms,
         unidentified_xi_h=False,
-        used_aux_rocking=line.used_aux_rocking,
-        note="",
+        used_aux_rocking=False,
+        note=f.note if f.degenerate else "",
     )
 
 
 def _grid(axis: str, n: int):
     n = max(4, int(n))
+    if axis == "qpar_max":
+        return list(np.linspace(0.30, 0.05, n))
     if axis == "xi_coh":
-        # high (good) → low (bad)
         return list(np.logspace(np.log10(2000.0), np.log10(80.0), n))
     if axis == "dq":
         return list(np.linspace(0.0, 0.02, n))
@@ -184,13 +167,14 @@ def _grid(axis: str, n: int):
     if axis == "rock_range_deg":
         return list(np.linspace(0.8, 0.15, n))
     if axis == "scan":
-        return ["rocking", "qmap", "specular"]
+        return ["inplane", "qmap", "specular"]
     raise ValueError(axis)
 
 
 def _labels(axis: str) -> tuple[str, str]:
     return {
-        "xi_coh": ("coherence length ξ_coh", "Å"),
+        "xi_coh": ("coherence length ξ_coh (legacy)", "Å"),
+        "qpar_max": ("in-plane q range q∥,max", "Å⁻¹"),
         "dq": ("resolution Δq", "Å⁻¹"),
         "noise": ("noise mix", ""),
         "alpha_deg": ("incidence α", "deg"),
@@ -260,8 +244,7 @@ def _limiter(axes: list[AxisSweep], current_scan: str, thresh: float) -> tuple[s
         return (
             "scan",
             "Limiter: scan type is specular — ξ and h are unidentified "
-            "(no q∥). The live table’s auxiliary rocking kernel is a cheat, "
-            "not a recovery. Illustrative.",
+            "(no q∥). Only σ is recovered. Illustrative.",
         )
     ranked = []
     for a in axes:
@@ -412,7 +395,7 @@ def plot_report(report: DiagnosticReport):
         ax.set_title("scan type — red = unidentified ξ,h", fontsize=9)
         for p, x in zip(scan_ax.points, labels):
             if p.unidentified_xi_h:
-                ax.text(x, 0.02, "unidentified\n(cheat aux\nrocking)", ha="center", va="bottom", fontsize=7)
+                ax.text(x, 0.02, "unidentified\n(specular)", ha="center", va="bottom", fontsize=7)
     for j in range(i, len(axes)):
         axes[j].axis("off")
     fig.suptitle("Diagnostic sweep (illustrative) — not z(x,y) RMSE", fontsize=10)
@@ -440,11 +423,10 @@ def main(argv: list[str] | None = None) -> int:
             p.error(f"unknown axis {a!r}; choose from {AXES}")
     sp = SurfaceParams(N=args.N, L=240.0 if args.N <= 64 else 384.0, seed=1)
     mp = MeasureParams(
-        scan="rocking",
+        scan="inplane",
         n_pts=int(args.n_pts),
         noise=0.0,
         dq=0.0,
-        xi_coh=2000.0,
         footprint=False,
     )
     surf = generate_surface(sp)

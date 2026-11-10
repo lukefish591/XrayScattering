@@ -8,6 +8,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from app.explain import ITEMS, REQUIRED_KEYS, deep_pane, explain_block
 
 
+def _root(app):
+    """make_app returns a template: walk its sidebar and main as one tree."""
+    import panel as pn
+
+    return pn.Column(*app.sidebar, *app.main)
+
+
 def test_catalog_complete_and_has_math():
     assert set(ITEMS) == set(REQUIRED_KEYS)
     assert len(ITEMS) >= 30
@@ -42,16 +49,16 @@ def test_make_app_still_builds():
     from app.main import make_app
 
     app = make_app()
-    n_acc = sum(1 for obj in app.select(pn.Accordion))
+    n_acc = sum(1 for obj in _root(app).select(pn.Accordion))
     assert n_acc == len(ITEMS)
-    names = [getattr(obj, "name", "") for obj in app.select()]
+    names = [getattr(obj, "name", "") for obj in _root(app).select()]
     assert "diagnostic-sweep" in names
-    tabs = list(app.select(pn.Tabs))
+    tabs = list(_root(app).select(pn.Tabs))
     assert tabs
     titles = " ".join(str(getattr(t, "objects", t)) for t in tabs)
     assert "diagnostic-sweep" in names or "Diagnostic" in titles
-    assert any(getattr(b, "name", "") == "Run sweep" for b in app.select(pn.widgets.Button))
-    n_tex_top = sum(1 for obj in app.select(pn.pane.LaTeX))
+    assert any(getattr(b, "name", "") == "Run sweep" for b in _root(app).select(pn.widgets.Button))
+    n_tex_top = sum(1 for obj in _root(app).select(pn.pane.LaTeX))
     assert n_tex_top >= 1  # header notation; accordion LaTeX is inside collapsed cards
 
 
@@ -63,7 +70,7 @@ def test_footer_marks_not_cardsharpener():
     app = make_app()
     md = " ".join(
         getattr(obj, "object", "") or ""
-        for obj in app.select()
+        for obj in _root(app).select()
         if getattr(obj, "object", None) and isinstance(getattr(obj, "object"), str)
     )
     assert "not a Cardsharpener product" in md
@@ -75,10 +82,10 @@ def test_toggle_hides_explanations_without_recompute():
 
     app = make_app()
     before = _surface_cached.cache_info()
-    boxes = [b for b in app.select(pn.widgets.Checkbox) if b.name == "Show explanations"]
+    boxes = [b for b in _root(app).select(pn.widgets.Switch) if b.name == "Show explanations"]
     assert len(boxes) == 1
     toggle = boxes[0]
-    blocks = [c for c in app.select(pn.Column) if "explain-ui" in (c.css_classes or [])]
+    blocks = [c for c in _root(app).select(pn.Column) if "explain-ui" in (c.css_classes or [])]
     assert len(blocks) == len(ITEMS)
     assert all(b.visible for b in blocks)
 

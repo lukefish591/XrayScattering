@@ -49,10 +49,13 @@ class MeasureParams:
 
     wavelength: float = 1.54
     alpha_deg: float = 0.55
-    scan: str = "rocking"  # specular | rocking | qmap
+    scan: str = "inplane"  # inplane | qmap | specular | rocking (legacy)
+    engine: str = "heightmap"  # heightmap (phase screen) | analytic (Born/DWBA kernel)
     n_pts: int = 81
-    rock_range_deg: float = 0.45
-    qz_min: float = 0.05
+    rock_range_deg: float = 0.45  # legacy coplanar rocking only
+    qpar_max: float = 0.25  # Å⁻¹, in-plane scans and q-map
+    n_real: int = 4  # surface realisations averaged by the heightmap engine
+    qz_min: float = 0.02
     qz_max: float = 0.22
     use_dwba: bool = False
     delta_n: float = 6.3e-6
@@ -60,6 +63,8 @@ class MeasureParams:
     dq: float = 0.002
     xi_coh: float = 600.0
     footprint: bool = True
+    sample_mm: float = 10.0  # sample length along the beam
+    beam_um: float = 50.0  # beam height; footprint = beam_um / sin(alpha)
     noise: float = 0.0
     background: float = 0.0
     pixel_dq: float = 0.0
