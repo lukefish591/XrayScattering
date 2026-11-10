@@ -33,10 +33,14 @@ try:
 except ImportError:  # panel serve app/main.py
     from explain import explain_block, with_explain
 from xray_scattering.sim.analysis import analyse, fit_line_from_measurement
+from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
 from xray_scattering.sim.correlations import g_of_C
 from xray_scattering.sim.forward import simulate_measurement
-from xray_scattering.sim.params import MeasureParams, SurfaceParams, params_to_json
+from xray_scattering.sim.forward1d import born_scan_1d, xmax_for
+from xray_scattering.sim.hankel import cosine_taper
+from xray_scattering.sim.params import MeasureParams, SurfaceParams, SurfaceParams1D, params_to_json
 from xray_scattering.sim.surface import generate_surface
+from xray_scattering.sim.surface1d import C_of_x, generate_profile_1d
 from xray_scattering.sim.sweep import AXES, plot_report, run_diagnostic_sweep
 
 # MathJax must be loaded in the first extension() call. Bokeh ships
@@ -131,6 +135,165 @@ def _heatmap(z, x, title, cmap="cividis"):
     fig.colorbar(im, ax=ax, fraction=0.046, label="z (Å)")
     fig.tight_layout()
     return fig
+
+
+@lru_cache(maxsize=16)
+def _profile1d_cached(key: tuple):
+    return generate_profile_1d(SurfaceParams1D(*key))
+
+
+def _debounced(fn):
+    """Same 0.18 s debounce as the 2D view; runs immediately in Pyodide."""
+    handle = {"h": None}
+
+    def run(*_a, **_k):
+        if in_pyodide():
+            fn()
+            return
+        try:
+            from tornado.ioloop import IOLoop
+
+            loop = IOLoop.current()
+        except Exception:
+            fn()
+            return
+        if handle["h"] is not None:
+            try:
+                loop.remove_timeout(handle["h"])
+            except Exception:
+                pass
+        handle["h"] = loop.call_later(0.18, fn)
+
+    return run
+
+
+def _one_d_tab(explain):
+    """1D height profile z(x): C(x), Born q_x scan at fixed q_z, and inversion."""
+    n_end = 96 if in_pyodide() else 192
+    fam = pn.widgets.Select(
+        name="C(x) family",
+        options=["self-affine", "gaussian", "capillary"],
+        value="self-affine",
+    )
+    sigma = pn.widgets.FloatSlider(name="σ (Å)", start=1.0, end=12.0, step=0.25, value=5.0)
+    xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
+    h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
+    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=n_end, step=16, value=96)
+    L = pn.widgets.FloatSlider(name="L (Å)", start=192.0, end=768.0, step=32.0, value=384.0)
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000)
+    qz = pn.widgets.FloatSlider(name="q_z (Å⁻¹)", start=0.05, end=0.22, step=0.005, value=0.12)
+    qx_max = pn.widgets.FloatSlider(name="q_x max (Å⁻¹)", start=0.05, end=0.5, step=0.01, value=0.3)
+    n_qx = pn.widgets.IntSlider(name="q_x points", start=41, end=161, step=8, value=105)
+    widgets = [fam, sigma, xi, h, N, L, seed, qz, qx_max, n_qx]
+
+    prof_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    scan_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    rec_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    status = pn.pane.Markdown("", sizing_mode="stretch_width")
+
+    def surface_params() -> SurfaceParams1D:
+        return SurfaceParams1D(
+            family=fam.value,
+            sigma=float(sigma.value),
+            xi=float(xi.value),
+            h=float(h.value),
+            N=int(N.value),
+            L=float(L.value),
+            seed=int(seed.value),
+        )
+
+    def refresh():
+        t0 = time.perf_counter()
+        p = surface_params()
+        prof = _profile1d_cached(p.cache_key())
+        C_of = C_of_x(p)
+        X = xmax_for(p)
+        qz_v = float(qz.value)
+        qx, S = born_scan_1d(p, qz_v, float(qx_max.value), int(n_qx.value))
+        x = np.linspace(0.0, X, 200)
+        lag, C_emp = empirical_correlation_1d(prof.z, prof.dx)
+        C_inv = invert_C_1d(qx, S, qz_v, p.sigma, x, X)
+        C_true = C_of(x) * cosine_taper(x, X)
+
+        fig, ax = plt.subplots(1, 2, figsize=(7.2, 3.0))
+        ax[0].plot(prof.x, prof.z, "k", lw=0.8)
+        ax[0].set_xlabel("x (Å)")
+        ax[0].set_ylabel("z (Å)")
+        ax[0].set_title("z(x) — illustrative", fontsize=9)
+        ax[1].plot(x, C_true, "k", label="C(x) theory")
+        ax[1].plot(lag[lag <= X], C_emp[lag <= X], "C0--", label="C from profile")
+        ax[1].set_xlabel("x (Å)")
+        ax[1].set_ylabel("C(x) (Å²)")
+        ax[1].legend(fontsize=7)
+        fig.tight_layout()
+        prof_plot.object = fig
+
+        fig, ax = plt.subplots(figsize=(5.2, 3.4))
+        peak = float(np.max(S)) + 1e-30
+        ax.semilogy(qx, np.maximum(S / peak, 1e-6), "k")
+        ax.set_xlabel(r"$q_x$ (Å$^{-1}$)")
+        ax.set_ylabel("S_diff (arb.)")
+        ax.set_title(f"Born 1D scan at q_z={qz_v:.3f} Å⁻¹ (illustrative)", fontsize=9)
+        fig.tight_layout()
+        scan_plot.object = fig
+
+        fig, ax = plt.subplots(figsize=(5.6, 3.4))
+        ax.plot(x, C_true, "k", lw=2, label="true C(x)")
+        ax.plot(lag[lag <= X], C_emp[lag <= X], "C0--", label="C from profile")
+        if np.isfinite(C_inv).any():
+            ax.plot(x, C_inv, "C3:", lw=1.5, label="inverted from scan")
+        ax.set_xlabel("x (Å)")
+        ax.set_ylabel("C(x) (Å²)")
+        ax.legend(fontsize=7)
+        fig.tight_layout()
+        rec_plot.object = fig
+
+        dt = time.perf_counter() - t0
+        status.object = f"**Update** {dt:.2f}s · N={p.N} · q_z={qz_v:.3f} · illustrative"
+
+    refresh_debounced = _debounced(refresh)
+    for widget in widgets:
+        widget.param.watch(lambda *a, **k: refresh_debounced(), "value")
+
+    refresh()
+
+    intro = pn.pane.Markdown(
+        "### 1D surface (illustrative)\n\n"
+        "A height profile z(x), uniform in y. Born diffuse scattering along q_x at fixed q_z, "
+        "the 1D analogue of the q-map. Not measured data.",
+        sizing_mode="stretch_width",
+    )
+    left = pn.Column(
+        pn.pane.Markdown("#### Profile (truth)"),
+        fam,
+        sigma,
+        xi,
+        h,
+        N,
+        L,
+        seed,
+        sizing_mode="stretch_width",
+    )
+    right = pn.Column(
+        pn.pane.Markdown("#### Born scan"),
+        qz,
+        qx_max,
+        n_qx,
+        sizing_mode="stretch_width",
+    )
+    return pn.Column(
+        intro,
+        pn.Row(left, right, sizing_mode="stretch_width"),
+        status,
+        prof_plot,
+        explain("profile1d"),
+        scan_plot,
+        explain("sdiff1d"),
+        rec_plot,
+        explain("inversion1d"),
+        sizing_mode="stretch_width",
+        name="one-d-surface",
+    )
 
 
 def make_app():
@@ -528,6 +691,8 @@ def make_app():
         name="diagnostic-sweep",
     )
 
+    one_d_body = _one_d_tab(_explain)
+
     wasm_note = ""
     if in_pyodide():
         wasm_note = (
@@ -544,6 +709,7 @@ def make_app():
         pn.Tabs(
             ("Live view", pn.Row(left, right, sizing_mode="stretch_width")),
             ("Diagnostic sweep", diag_body),
+            ("1D surface", one_d_body),
             sizing_mode="stretch_width",
         ),
         pn.pane.Markdown(f"---\n{FOOTER}"),

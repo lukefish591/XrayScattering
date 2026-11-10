@@ -44,6 +44,25 @@ class SurfaceParams:
 
 
 @dataclass(frozen=True)
+class SurfaceParams1D:
+    """1D height profile z(x), uniform in y. Lengths in Å."""
+
+    family: str = "self-affine"  # self-affine | gaussian | capillary
+    sigma: float = 5.0
+    xi: float = 40.0
+    h: float = 0.5
+    B: float = 8.0
+    xi_ir: float = 80.0
+    a_uv: float = 1.0
+    N: int = 128
+    L: float = 384.0
+    seed: int = 1
+
+    def cache_key(self) -> tuple:
+        return tuple(asdict(self).values())
+
+
+@dataclass(frozen=True)
 class MeasureParams:
     """Illustrative instrument knobs. Angles in degrees, lengths in Å."""
 

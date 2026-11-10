@@ -21,7 +21,7 @@ ACCORDION_CSS = """
 }
 .explain-blurb {
   font-size: 11.5px;
-  color: #3a3a3a;
+  color: var(--cs-text-muted);
   line-height: 1.4;
   margin: 0 0 2px 0;
 }
@@ -419,6 +419,36 @@ ITEMS: dict[str, Item] = {
         scattering="This is pedagogy, not phase retrieval (CDI/ptychography would need coherent oversampling and a different inverse).",
         slider="It should look statistically like the left map (same blob size) but the hills are elsewhere. If the fit is bad, the blob size is wrong too.",
         limits="Uses fitted self-affine C even when the truth was capillary or had islands. Seed is original+3 so it cannot accidentally match.",
+    ),
+    "profile1d": Item(
+        title="More about the 1D profile",
+        blurb="A height profile z(x), uniform in y, drawn from the same C(x) families as the 2D surface. Dashed: C from the profile itself.",
+        what="A 1D surface is a stationary random line with C(x)=⟨z(x)z(0)⟩ depending only on |x|. The FFT filter makes a line whose power spectrum is the transform of C.",
+        eq=r"$$z(x)=\mathcal{F}^{-1}\!\bigl[\sqrt{P(q)}\,\tilde\eta(q)\bigr],\qquad P(q)=\int dx\,e^{-iqx}C(x)$$",
+        inline=r"\(\tilde\eta\) is unit white noise. The draw is rescaled so \(\langle z^{2}\rangle=C(0)=\sigma^{2}\).",
+        scattering="Only C(x) enters the diffuse kernel below. The particular draw (seed) does not.",
+        slider="N and L set the spacing dx=L/N. ξ and h set the correlation length and roughness. Changing the seed redraws the profile.",
+        limits="One lateral direction only: no 2D sheet, no islands. The profile is periodic in L, so keep L well above ξ.",
+    ),
+    "sdiff1d": Item(
+        title="More about the 1D diffuse scan",
+        blurb="Born diffuse scattering along q_x at fixed q_z. A cosine transform replaces the 2D Hankel transform.",
+        what="A 1D surface has no q_y dependence, so the in-plane transform collapses to a cosine transform over x. The Born split is the same as PRB (2.28b): Debye–Waller prefactor times the kernel e^{q_z²C}−1.",
+        eq=r"$$S_{\mathrm{diff}}(q_x)\propto\frac{e^{-q_z^{2}\sigma^{2}}}{q_z^{2}}\int_{-\infty}^{\infty}\!dx\,\cos(q_x x)\bigl(e^{q_z^{2}C(x)}-1\bigr)$$",
+        inline=r"Since \(C\) is even, the full-line integral is \(2\int_0^\infty\cos(q_x x)(\cdots)\,dx\). Constants are dropped as in the 2D toy.",
+        scattering="The kernel depends only on C(x) and q_z. Raising σ changes both the prefactor and the kernel.",
+        slider="q_z sets the kernel strength: larger q_z gives more diffuse weight. q_x max and the number of points set how finely the cosine transform is sampled.",
+        limits="Born only: no DWBA, no resolution, no noise. The transform is cut at X_max = min(max(6ξ, 0.4L), L/2). This is a q_x scan at fixed q_z, the 1D analogue of the q-map, not a rocking geometry.",
+    ),
+    "inversion1d": Item(
+        title="More about the 1D inversion",
+        blurb="Recover C(x) from the Born scan by inverting the cosine transform. Dotted: the inversion. Dashed: C from the profile.",
+        what="Given the Born kernel and σ, the cosine transform inverts exactly on the full q_x axis. A finite q_x window truncates the inverse, so short-range structure is smeared.",
+        eq=r"$$e^{q_z^{2}C(x)}-1=\frac{2}{\pi}\int_0^{\infty}\!dq_x\,\cos(q_x x)\,\frac{S_{\mathrm{diff}}(q_x)}{2\,e^{-q_z^{2}\sigma^{2}}/q_z^{2}}$$",
+        inline=r"Then \(C(x)=\ln(1+f)/q_z^{2}\), clipped to \(\pm5\sigma^{2}\). The scan is inverted at its single \(q_z\) setting.",
+        scattering="Round trip: a noiseless scan from C(x) inverts back to C(x), up to the q_x cutoff and the taper.",
+        slider="Raising q_x max improves short-range recovery. The profile's empirical C needs no scattering and is the reference for the draw.",
+        limits="The phase of z is not recovered, only C. One q_z value is used for the inversion.",
     ),
     "sweep": Item(
         title="More about the diagnostic sweep",
