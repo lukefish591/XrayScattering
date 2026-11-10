@@ -54,3 +54,16 @@ def test_round_trip_recovers_C_on_short_range():
     C_true = C_of_x(p)(x) * cosine_taper(x, X)
     mask = x <= 60.0
     assert np.max(np.abs(C_inv[mask] - C_true[mask])) < 0.05 * p.sigma**2
+
+
+def test_profile_limits_and_large_n():
+    import pytest
+
+    p = SurfaceParams1D(family="gaussian", sigma=3.0, xi=20.0, N=1_000_000, L=768.0)
+    prof = generate_profile_1d(p)
+    assert prof.z.shape == (1_000_000,)
+    assert np.isclose(prof.z.std(), 3.0, rtol=1e-9)
+    with pytest.raises(ValueError):
+        generate_profile_1d(SurfaceParams1D(N=1_000_001))
+    with pytest.raises(ValueError):
+        generate_profile_1d(SurfaceParams1D(N=8))

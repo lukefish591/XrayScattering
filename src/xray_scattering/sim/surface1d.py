@@ -41,8 +41,8 @@ def generate_profile(C_of_x_fn, N: int, dx: float, rng: np.random.Generator):
 
 def generate_profile_1d(p: SurfaceParams1D) -> Profile:
     N = int(p.N)
-    if N < 16 or N > 1024:
-        raise ValueError("N must be between 16 and 1024")
+    if N < 16 or N > 1_000_000:
+        raise ValueError("N must be between 16 and 1,000,000")
     dx = float(p.L) / N
     rng = np.random.default_rng(int(p.seed))
     z, x = generate_profile(C_of_x(p), N, dx, rng)

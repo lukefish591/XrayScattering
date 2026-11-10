@@ -95,8 +95,11 @@ def _sliders():
     sigma = pn.widgets.FloatSlider(name="σ (Å)", start=1.0, end=12.0, step=0.25, value=5.0)
     xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
-    n_end = 96 if in_pyodide() else 192
-    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=n_end, step=16, value=96)
+    # Discrete steps: N spans two decades here. Large N is slow and memory-hungry (N² floats).
+    n_opts = [48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 5000]
+    if in_pyodide():
+        n_opts = [n for n in n_opts if n <= 96]
+    N = pn.widgets.DiscreteSlider(name="N (grid)", options=n_opts, value=96)
     L = pn.widgets.FloatSlider(name="L (Å)", start=192.0, end=768.0, step=32.0, value=384.0)
     seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000)
     reroll = pn.widgets.Button(name="Re-roll seed", button_type="primary")
@@ -129,7 +132,7 @@ def _sliders():
     return locals()
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=4)  # a 5000² surface is ~200 MB, so keep the cache small
 def _surface_cached(key: tuple):
     p = SurfaceParams(
         family=key[0],
@@ -168,9 +171,15 @@ def _heatmap(z, x, title, cmap="cividis"):
     return fig
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=4)  # a 1e6-point profile holds ~16 MB (z and x)
 def _profile1d_cached(key: tuple):
     return generate_profile_1d(SurfaceParams1D(*key))
+
+
+def _thin(n: int, *arrs):
+    """Stride arrays down to about n points for plotting."""
+    step = max(1, len(arrs[0]) // n)
+    return tuple(a[::step] for a in arrs)
 
 
 def _debounced(fn):
@@ -200,7 +209,10 @@ def _debounced(fn):
 
 def _one_d_tab(explain):
     """1D height profile z(x): C(x), Born q_x scan at fixed q_z, and inversion."""
-    n_end = 96 if in_pyodide() else 192
+    n_opts = [48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+    n_opts += [65536, 131072, 262144, 524288, 1_000_000]
+    if in_pyodide():
+        n_opts = [n for n in n_opts if n <= 4096]
     fam = pn.widgets.Select(
         name="C(x) family",
         options=["self-affine", "gaussian", "capillary"],
@@ -209,7 +221,7 @@ def _one_d_tab(explain):
     sigma = pn.widgets.FloatSlider(name="σ (Å)", start=1.0, end=12.0, step=0.25, value=5.0)
     xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
-    N = pn.widgets.IntSlider(name="N (grid)", start=48, end=n_end, step=16, value=96)
+    N = pn.widgets.DiscreteSlider(name="N (grid)", options=n_opts, value=96)
     L = pn.widgets.FloatSlider(name="L (Å)", start=192.0, end=768.0, step=32.0, value=384.0)
     seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000)
     qz = pn.widgets.FloatSlider(name="q_z (Å⁻¹)", start=0.05, end=0.22, step=0.005, value=0.12)
@@ -242,12 +254,14 @@ def _one_d_tab(explain):
         qz_v = float(qz.value)
         qx, S = born_scan_1d(p, qz_v, float(qx_max.value), int(n_qx.value))
         x = np.linspace(0.0, X, 200)
-        lag, C_emp = empirical_correlation_1d(prof.z, prof.dx)
+        nlag = min(prof.z.size // 2, int(X / prof.dx) + 1)
+        lag, C_emp = empirical_correlation_1d(prof.z, prof.dx, nlag=nlag)
+        lag, C_emp = _thin(1000, lag, C_emp)
         C_inv = invert_C_1d(qx, S, qz_v, p.sigma, x, X)
         C_true = C_of(x) * cosine_taper(x, X)
 
         fig, ax = plt.subplots(1, 2, figsize=(7.2, 3.0))
-        ax[0].plot(prof.x, prof.z, "k", lw=0.8)
+        ax[0].plot(*_thin(4000, prof.x, prof.z), "k", lw=0.8)
         ax[0].set_xlabel("x (Å)")
         ax[0].set_ylabel("z (Å)")
         ax[0].set_title("z(x) — illustrative", fontsize=9)

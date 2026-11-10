@@ -30,18 +30,14 @@ def empirical_correlation(z: np.ndarray, dx: float, nbins: int = 36, rmax: float
         rmax = 0.35 * N * dx
     bins = np.linspace(0.0, rmax, nbins + 1)
     rs = 0.5 * (bins[1:] + bins[:-1])
-    vals = np.zeros(nbins)
-    counts = np.zeros(nbins)
-    i = np.arange(N)
-    I, J = np.meshgrid(i, i, indexing="ij")
-    rij = np.hypot((I - N // 2) * dx, (J - N // 2) * dx)
+    x = (np.arange(N) - N // 2) * dx
+    rij = np.hypot(x[:, None], x[None, :])
     b = np.digitize(rij.ravel(), bins) - 1
     a = ac.ravel()
-    for k in range(nbins):
-        m = b == k
-        if np.any(m):
-            vals[k] = a[m].mean()
-            counts[k] = m.sum()
+    keep = (b >= 0) & (b < nbins)  # single pass; a per-bin mask loop is too slow at N=5000
+    counts = np.bincount(b[keep], minlength=nbins)
+    sums = np.bincount(b[keep], weights=a[keep], minlength=nbins)
+    vals = np.divide(sums, counts, out=np.zeros(nbins), where=counts > 0)
     return rs, vals
 
 
