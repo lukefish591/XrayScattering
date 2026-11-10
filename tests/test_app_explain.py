@@ -8,14 +8,12 @@ sys.path.insert(0, str(ROOT / "src"))
 from app.explain import ITEMS, REQUIRED_KEYS, deep_pane, explain_block
 
 
-
 def _root(app):
-    """make_app may return a template (sidebar + main) or a plain Column; walk one tree."""
+    """make_app returns a template: walk its sidebar and main as one tree."""
     import panel as pn
 
-    if hasattr(app, "sidebar") and hasattr(app, "main"):
-        return pn.Column(*app.sidebar, *app.main)
-    return app
+    return pn.Column(*app.sidebar, *app.main)
+
 
 def test_catalog_complete_and_has_math():
     assert set(ITEMS) == set(REQUIRED_KEYS)
@@ -84,7 +82,7 @@ def test_toggle_hides_explanations_without_recompute():
 
     app = make_app()
     before = _surface_cached.cache_info()
-    boxes = [b for b in _root(app).select(pn.widgets.Checkbox) if b.name == "Show explanations"]
+    boxes = [b for b in _root(app).select(pn.widgets.Switch) if b.name == "Show explanations"]
     assert len(boxes) == 1
     toggle = boxes[0]
     blocks = [c for c in _root(app).select(pn.Column) if "explain-ui" in (c.css_classes or [])]

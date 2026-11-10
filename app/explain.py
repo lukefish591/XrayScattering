@@ -15,19 +15,30 @@ ACCORDION_CSS = """
 .bk-Accordion {
   margin-top: 0 !important;
 }
-.bk-Accordion .bk-card-header {
-  padding: 4px 8px !important;
-  font-size: 12px !important;
+.accordion, .card {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
+.accordion-header, .bk-Accordion .bk-card-header {
+  padding: 2px 0 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #71717a !important;
+  background: transparent !important;
+  border: none !important;
+}
+.accordion-header:hover { color: #09090b !important; }
+.card-header-row, .card-title { font-size: 12px !important; font-weight: 500 !important; }
 .explain-blurb {
-  font-size: 11.5px;
-  color: var(--cs-text-muted);
-  line-height: 1.4;
-  margin: 0 0 2px 0;
+  font-size: 12px;
+  color: #71717a;
+  line-height: 1.5;
+  margin: 2px 0 2px 0;
 }
 .explain-sec {
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
   margin: 0.4em 0 0.2em 0;
 }
 """
@@ -181,14 +192,14 @@ ITEMS: dict[str, Item] = {
         limits="The rebuilt map uses seed+3, on purpose, so it cannot coincide with the left map even if C matched perfectly.",
     ),
     "islands": Item(
-        title="More about islands/pits (toy)",
-        blurb="Optional two-level disks of height Δ on the Gaussian field. Not a Gaussian height-difference process — Physica A 1996 is the right language, not PRB’s e^{−q_z² g/2}.",
-        what="Coverage φ of thickness Δ with in-plane form factor of a disk (ch. 7). This app darts disks with a minimum spacing, then optionally thins them toward φ. It does not implement Wu’s S(q) (13).",
+        title="More about islands/pits",
+        blurb="Optional two-level disks of height Δ on the Gaussian field. The heightmap engine scatters from them directly; the analytic engine cannot (it assumes Gaussian heights).",
+        what="Islands are not a Gaussian height-difference process (Physica A 1996). The phase-screen intensity |F|² needs no Gaussian assumption, so it captures form factor × structure factor automatically.",
         eq=r"$$R(q_z)=R_F\bigl[1-4\phi(1-\phi)\sin^{2}(q_z\Delta/2)\bigr]$$",
-        inline=r"That is Physica (11) for the specular of a two-level film. Diffuse involves \(|f(q_\parallel)|^{2}\) and a structure factor \(S(q_\parallel)\) which this toy does not put on the detector.",
-        scattering="The live detector still uses the continuous-family Born kernel. Islands are shown on the true map so you can see a two-level morphology; they are not yet wired into S_diff. Treat the right-hand column as the Gaussian/self-affine/capillary surface underneath.",
-        slider="Tick the box: disks appear on the heatmap; rms is no longer exactly the σ slider. Detector and fit still follow the continuous C(R).",
-        limits="Honest gap: island S is visual only. Do not read the fit table as a Physica (φ,Δ) analysis.",
+        inline=r"Check: the specular dip at \(q_z\Delta=\pi\) is reproduced by the heightmap engine through \(\lvert\langle e^{-iq_z z}\rangle\rvert^{2}\).",
+        scattering="With islands on, the Gaussian fit is no longer the right model, so the fit table shows a large χ²/dof and its σ, ξ, h are effective values, not Δ, φ or the disk radius.",
+        slider="Tick the box and look at the specular scan: oscillations with period 2π/Δ appear. Diffuse peaks where the specular dips.",
+        limits="Random disks with minimum spacing, thinned toward φ. No Wu (13) hard-disk S(q) and no Percus–Yevick; the structure factor is whatever the random arrangement gives.",
     ),
     "phi": Item(
         title="More about coverage φ",
@@ -282,23 +293,23 @@ ITEMS: dict[str, Item] = {
     ),
     "alpha": Item(
         title="More about incidence α",
-        blurb="Grazing incidence (degrees). Rocking is centred here. Default 0.55° so q_x is visible. Footprint ~1/sinα.",
-        what="Grazing geometry of PRB / ch. 8. α and exit β define q. Below the critical angle α_c≈√(2δ) one has total external reflection and |T| is small except near α_c (Yoneda).",
-        eq=r"$$\alpha_c\approx\sqrt{2\delta},\qquad \lvert T(\alpha)\rvert^{2}\ \text{peaks near }\alpha_c$$",
-        inline=r"With \(\delta=6.3\times 10^{-6}\), \(\alpha_c\sim 0.20^{\circ}\). The slider default sits above that.",
-        scattering="Rocking: 2θ=2α fixed, scan offset in α. Specular: α=β, q_z=4π sinα / λ. DWBA multiplies by |T(α)T(β)|² when ticked.",
-        slider="Very small α: rocking q_x range collapses (cosines almost equal) and footprint blows up. That is why the default is 0.55°, not 0.40°.",
-        limits="No sample-size overfill model (ch. 8.2 warned that is ‘tricky’).",
+        blurb="Grazing incidence (degrees). Sets q_z = 2k sinα for the in-plane scan and the fixed α_i of the q-map. Below α_c the beam is evanescent.",
+        what="Grazing geometry (review §2, §5.2). Below the critical angle α_c≈√(2δ) there is total external reflection and the wave penetrates only a few nm. |T|² peaks near α_c (Yoneda).",
+        eq=r"$$\alpha_c\approx\sqrt{2\delta},\qquad q_z=k(\sin\alpha_i+\sin\alpha_f)$$",
+        inline=r"With \(\delta=6.3\times 10^{-6}\), \(\alpha_c\approx 0.20^{\circ}\). The joint fit also uses \(1.5\alpha\) and \(2.25\alpha\).",
+        scattering="In-plane scan: α_i=α_f=α. q-map: α_i fixed, rows are α_f. The Born approximation needs k_z σ ≪ 1 and ξ k_z²/k₀ ≪ 1 (review §5.4.6); the status line warns when this fails.",
+        slider="Larger α raises q_z, so e^{q_z²C} matters more and σ becomes easier to fit, but you leave the DWBA regime once k_z σ approaches 1.",
+        limits="Only the α-dependence of the scattering is modelled; no beam divergence in α.",
     ),
     "scan": Item(
         title="More about scan type",
-        blurb="Rocking: transverse S_diff vs q_x at nearly fixed q_z. Specular: Debye–Waller envelope vs q_z. q-map: 2D (q∥, q_z).",
-        what="What you can identify (ch. 5.4): specular constrains σ (and density); rocking/transverse constrains h,ξ via S_diff(q∥). Only specular cannot see h,ξ.",
-        eq=r"$$S_{\mathrm{diff}}\propto\frac{e^{-q_z^{2}\sigma^{2}}}{q_z^{2}}\int_0^{\infty} R\,dR\,J_0(q_\parallel R)\bigl(e^{q_z^{2}C(R)}-1\bigr)$$",
-        inline=r"Specular in the toy is \(e^{-q_z^{2}\sigma^{2}}/q_z^{4}\) (Porod × Debye–Waller), not a δ-function sampled by resolution.",
-        scattering="Rocking uses the Born (2.28b) kernel along a trajectory q_x(α), q_z(α). q-map evaluates that kernel on a grid. Specular does not call S_diff.",
-        slider="Switch to specular: the fit table still shows ξ,h because the app runs an auxiliary noiseless rocking kernel — labelled as a toy, not extra data. q-map fits the middle q_z row.",
-        limits="Shapes only: no (Nb)², no flux, no dead time. Rocking is in-plane (q_y=0), not a full 3D resolution ellipsoid.",
+        blurb="In-plane: q∥ from the in-plane exit angle 2θ_f at α_i=α_f. q-map: α_f vs q∥ at fixed α_i (Yoneda visible). Specular: |R|² vs q_z. Rocking: legacy coplanar scan.",
+        what="Only a scan with q∥ reaching ~1/ξ sees ξ and h (review p.285: H comes from the power-law tail at q∥ ≳ 2π/ξ). Specular constrains σ only.",
+        eq=r"$$S\propto\frac{e^{-\mathrm{Re}(q_{z1}^{2})\sigma^{2}}}{\lvert q_{z1}\rvert^{2}}\int d^{2}R\,\bigl[e^{\lvert q_{z1}\rvert^{2}C(R)}-1\bigr]e^{-i\mathbf{q}_\parallel\cdot\mathbf{R}}$$",
+        inline=r"This is Renaud et al. (2009) Eq. 120. The heightmap engine evaluates the same thing from \(\lvert F\rvert^{2}\) with \(F=\int e^{-iq_{z1}z}e^{-i\mathbf{q}_\parallel\cdot\mathbf{r}}d^{2}r\).",
+        scattering="Rocking is kept only to show why it fails: its q∥ never exceeds ~5×10⁻³ Å⁻¹, far below 1/ξ, so it only displays the footprint factor and the beam window. Do not use it to fit ξ or h.",
+        slider="Switch to specular: ξ and h become unidentified (no q∥) and only σ is fitted. Switch to q-map to see the Yoneda band at α_f=α_c with DWBA ticked.",
+        limits="The box has period L, so q∥ below 2π/L is not resolved (those points are dropped from the fit). Intensities are relative.",
     ),
     "npts": Item(
         title="More about detector points",
@@ -311,13 +322,13 @@ ITEMS: dict[str, Item] = {
         limits="Not a real detector solid angle.",
     ),
     "rock": Item(
-        title="More about rocking range",
-        blurb="Half-width in degrees of the rocking offset. Converts to q_x≈k α_off at small angles (α in rad).",
-        what="A rocking scan at fixed 2θ swings the sample (or the two angles oppositely) through the specular ridge (ch. 8).",
-        eq=r"$$q_x=k\bigl(\cos\beta-\cos\alpha\bigr)\approx k\,\omega\cos\theta$$",
-        inline=r"\(\omega\) is the offset from specular. At \(\alpha=0.55^{\circ}\) and \(\lambda=1.54\,\mathrm{\AA}\) a \(0.45^{\circ}\) range is a modest \(q_x\) window.",
-        scattering="Sets which part of S_diff(q∥) you see. Too narrow: looks like a spike and ξ is ill-posed. Too wide: you leave the near-specular Born/DWBA comfort zone.",
-        slider="Unused for specular and only indirectly for q-map (q-map uses a fixed 0–0.22 Å⁻¹ q∥ axis).",
+        title="More about rocking range (legacy)",
+        blurb="Half-width in degrees of the coplanar rocking offset. Only used by the legacy rocking scan.",
+        what="A rocking scan at fixed 2θ swings α and β oppositely through the specular ridge. In this geometry q_x ≈ k α_off and stays tiny.",
+        eq=r"$$q_x=k\bigl(\cos\beta-\cos\alpha\bigr)$$",
+        inline=r"At \(\lambda=0.7\,\mathrm{\AA}\), \(\alpha=1.2^{\circ}\) and a \(0.8^{\circ}\) range the largest \(q_x\) is only \(5\times10^{-3}\,\mathrm{\AA}^{-1}\).",
+        scattering="That is below 1/ξ for every ξ in the UI (10–120 Å), so the rocking curve does not see the correlation length.",
+        slider="Ignored by in-plane, q-map and specular scans.",
         limits="Points with α or β < 0.03° are dropped so we do not hit the horizon.",
     ),
     "dq": Item(
@@ -331,34 +342,34 @@ ITEMS: dict[str, Item] = {
         limits="1D Gaussian, not the actual slit machine. Out-of-plane q_y integration (PRB (2.30)) is omitted.",
     ),
     "xic": Item(
-        title="More about coherence length ξ_coh",
-        blurb="Multiplies C(R) by e^{−R/ξ_coh} in the detector model only. Caps the R integral; can restore a specular-like peak for logs (ch. 6, 8.3).",
-        what="Projected coherence from bandwidth and source size. Distinct from the sample’s ξ. PRB used a Kummer-function cutoff (2.33) following Dutta & Sinha; we use a simple exponential window.",
-        eq=r"$$C_{\mathrm{eff}}(R)=C(R)\,e^{-R/\xi_{\mathrm{coh}}}$$",
-        inline=r"Equivalently, \(S(q_\parallel)\) is convolved with a kernel of width \(\sim 2\pi/\xi_{\mathrm{coh}}\).",
-        scattering="Damps large-R correlations → extra blur in q∥ and a slightly higher apparent specular weight in the split (because C_eff(∞)=0 even for logs).",
-        slider="Does not change the left-hand true C(R). Only the detector and the fit (which sees the detector) move. Lower ξ_coh: wider rocking peak.",
-        limits="Exponential window, not the Kummer/Dutta–Sinha form. Default 600 Å is shorter than PRB’s micron-scale illustration, matched to this tiny box.",
+        title="More about coherence length ξ_coh (legacy)",
+        blurb="Legacy rocking scan only: multiplies C(R) by e^{−R/ξ_coh}. The heightmap and analytic engines use the box size L as the coherent patch.",
+        what="Projected coherence from bandwidth and source size. Distinct from the sample’s ξ. A finite coherent patch also bounds the smallest resolvable q∥.",
+        eq=r"$$C_{\mathrm{eff}}(R)=C(R)\,e^{-R/\xi_{\mathrm{coh}}},\qquad \Delta q_{\min}\sim 2\pi/L$$",
+        inline=r"In the new engines the periodic box \(L\) plays this role; raise \(L\) to resolve smaller \(q_\parallel\).",
+        scattering="Applied to C(R), not to the kernel e^{q_z²C}−1. The difference is ≤3% for q_zσ ≤ 1.6, so this is a minor point.",
+        slider="Only moves the legacy rocking curve and sweeps that use it.",
+        limits="Exponential window, not the Kummer/Dutta–Sinha form.",
     ),
     "foot": Item(
-        title="More about footprint 1/sinα",
-        blurb="When on, intensity is divided by sinα (PRB (2.13) flux-to-reflectivity). Grazing beams illuminate a long stripe.",
-        what="Beam width w intercepts length w/sinα on the surface, until the beam spills off the sample (ch. 8.2).",
-        eq=r"$$I\to I/\sin\alpha$$",
-        inline=r"Overfill (beam larger than the sample) is not modelled; the factor is only \(1/\sin\alpha\). PRB Sec. V called a finite-sample correction “tricky”.",
-        scattering="Weights low-α ends of a rocking scan up. Specular: extra 1/sinα on top of 1/q_z⁴.",
-        slider="Untick to see the raw Born/DWBA shape. Most visible at the lowest α on a wide rocking scan.",
-        limits="No finite sample length, no beam profile.",
+        title="More about footprint",
+        blurb="Illuminated area vs beam size, and spill-over for a finite sample. Diffuse gains min(1/sinα, L_s/H). Specular loses min(1, L_s sinα/H).",
+        what="The footprint on the surface is H/sinα for a beam of height H. A large sample intercepts it all; a short one clips it (review Eq. 114–116).",
+        eq=r"$$\frac{I_{\mathrm{diff}}}{I_0}\propto\min\!\Bigl(\frac{1}{\sin\alpha_i},\frac{L_s}{H}\Bigr),\qquad R_{\mathrm{spec}}\to R\,\min\!\Bigl(1,\frac{L_s\sin\alpha}{H}\Bigr)$$",
+        inline=r"For a large sample the specular curve has no footprint factor at all: the beam area cancels in \(R=\lvert n^{2}-1\rvert^{2}k^{4}e^{-q_z^{2}\sigma^{2}}/q_z^{4}\).",
+        scattering="The in-plane scan keeps α_i fixed, so footprint only rescales it. In the joint fit the factor is known and divided out.",
+        slider="Shorten the sample (sample length) to see low-α specular points clipped. Untick to see per-unit-area scattering.",
+        limits="Beam height is fixed at 50 µm, flat profile, no divergence.",
     ),
     "dwba": Item(
-        title="More about DWBA |T|² wings",
-        blurb="Optional factor |T(α)T(β)|² on diffuse (PRB (4.41)). Makes Yoneda-like wings near α_c. Uses vacuum q, not in-medium q_z′.",
-        what="Distorted-wave Born: roughness perturbs the exact smooth-surface waves (ch. 8.5, PRB Sec. IV). Leading diffuse ~ Born S × |T(α)|²|T(β)|².",
-        eq=r"$$T=\frac{2k_{z0}}{k_{z0}+k_{z1}},\qquad k_{z0}=k\sin\alpha,\quad k_{z1}=k\sqrt{n^{2}-\cos^{2}\alpha}$$",
-        inline=r"This toy multiplies \(S_{\mathrm{diff}}\) by \(\lvert T(\alpha)T(\beta)\rvert^{2}\) and keeps vacuum \(q_z\). In-medium \(q_z'\) (PRB (4.41), Physica (8)) is omitted.",
-        scattering="Yoneda: |T| peaks near α_c so rocking grows shoulders when α or β crosses α_c. Specular scan does not apply this factor (it uses Born DW × Porod).",
-        slider="Tick on a rocking scan at α near 0.2–0.4° to see wings. Far above α_c, |T|→1 and little changes.",
-        limits="n=1−δ+iβ with Pyrex-like δ,β from PRB Sec. V as optics illustration. First-order DWBA is not unitary below θ_c. Not Nevot–Croce (that would be e^{−q_z q_z′ σ²} on |R|²).",
+        title="More about DWBA (Yoneda, in-medium q_z)",
+        blurb="Distorted-wave Born approximation: diffuse × |t_i t_f|² with the transmitted q_z1 = k_z1(α_i)+k_z1(α_f) inside S (review Eq. 119–120).",
+        what="Roughness perturbs the exact smooth-surface waves. Near α_i or α_f = α_c the transmission |t|² reaches 4 (non-absorbing), giving the Yoneda peak. The specular curve always uses Fresnel × Névot–Croce.",
+        eq=r"$$t=\frac{2k_{z0}}{k_{z0}+k_{z1}},\quad q_{z1}=k_{z1}^{i}+k_{z1}^{f},\quad k_{z1}=k\sqrt{n^{2}-\cos^{2}\alpha}$$",
+        inline=r"The heightmap engine uses complex \(q_{z1}\) directly, which gives \(e^{-\mathrm{Re}(q_{z1}^{2})\sigma^{2}}\) and \(e^{\lvert q_{z1}\rvert^{2}C}\) exactly as in Eq. 120.",
+        scattering="q-map: α_f varies, so |t_f|² traces the Yoneda band at α_f=α_c. In-plane scan: α_i=α_f, a constant factor. First-order DWBA does not conserve energy for large ξ k_z²/k₀ (review p.290).",
+        slider="Tick it and use the q-map at α_i ≈ 0.3–0.6° to see the band at α_c ≈ 0.20°. Far above α_c, |t|→1 and nothing changes.",
+        limits="n=1−δ+iβ with fixed Pyrex-like δ,β. Single-interface, analytic continuation of the field (review p.284); no multilayers.",
     ),
     "noise": Item(
         title="More about noise mix",
@@ -382,23 +393,23 @@ ITEMS: dict[str, Item] = {
     ),
     "detector": Item(
         title="More about detector data",
-        blurb="Toy counts (arbitrary units, peak often normalised). Not measured data. Shape from Born S_diff or specular DW, then resolution, footprint, noise.",
-        what="A detector records I(q), not z(x,y) (ch. 2, 8). Constants (Nb)², area, flux are dropped; curves are shapes.",
-        eq=r"$$S(\mathbf{q})\propto\frac{e^{-q_z^{2}\sigma^{2}}}{q_z^{2}}\int d^{2}R\,e^{q_z^{2}C(\mathbf{R})}\,e^{-i\mathbf{q}_\parallel\cdot\mathbf{R}}$$",
-        inline=r"Split \(e^{q_z^{2}C}=1+(e^{q_z^{2}C}-1)\) into specular \(\delta(\mathbf{q}_\parallel)\) plus diffuse (PRB (2.28a,b)).",
-        scattering="This is the forward model. Inverse problems live in the panels below.",
-        slider="Every right-hand control, plus surface σ,ξ,h,family (via C). Not N,L,seed (except islands visual). Cache: changing only measurement knobs skips regenerating z(x,y).",
-        limits="No beam divergence ellipsoid, no sample curvature, no absorption beyond β in optional T.",
+        blurb="Toy counts (arbitrary units, scan normalised to its peak) or reflectivity |R|² for specular. Not measured data. Resolution, pixel binning and noise are applied last.",
+        what="A detector records I(q), not z(x,y). Here I(q) is computed from the displayed heightmap (and three more realisations) by a phase-screen FFT, so speckle and finite-size effects are real.",
+        eq=r"$$S(\mathbf{q})=\frac{\langle\lvert F-\langle F\rangle\rvert^{2}\rangle}{A\,\lvert q_{z1}\rvert^{2}},\quad F=\int e^{-iq_{z1}z(\mathbf{r})}e^{-i\mathbf{q}_\parallel\cdot\mathbf{r}}d^{2}r$$",
+        inline=r"Averaged over a Gaussian ensemble this equals the Born kernel \(e^{-q_z^{2}\sigma^{2}}\int(e^{q_z^{2}C}-1)\ldots\); agreement is tested to a few percent at \(L=768\) Å.",
+        scattering="Ring-averaged over |q∥|, so one realisation still looks smooth. Fewer realisations means more speckle noise at small q∥.",
+        slider="Every right-hand control, plus the surface σ, ξ, h, family, N, L, seed and islands. Changing only measurement knobs reuses the cached realisations.",
+        limits="No beam divergence ellipsoid, no sample curvature. Absolute scale is arbitrary.",
     ),
     "fit_table": Item(
         title="More about the fit vs true table",
-        blurb="Least-squares (σ, ξ, h) of a self-affine Born S_diff to the 1D q∥ line, after normalising both curves to 1. 1σ is √diag(pcov) from curve_fit — not an experimental error bar.",
-        what="Ch. 8.6 sketch: pick a morphology class, compute S, optionally smear, then fit. Here the class is self-affine (Gaussian family forces h=1). Capillary surfaces are still fitted as self-affine, so expect mismatch.",
-        eq=r"$$\min_{\sigma,\xi,h}\ \bigl\lVert \hat S_{\mathrm{diff}}(q_\parallel;\sigma,\xi,h)-\hat I(q_\parallel)\bigr\rVert^{2}$$",
-        inline=r"Hats mean ‘divided by their max’. Specular scans have no \(q_\parallel\), so the fitter is fed an auxiliary noiseless rocking kernel at the same surface.",
-        scattering="Identifiability: σ also sits in the DW prefactor; ξ,h in the Hankel kernel. Resolution and ξ_coh are not fitted — they bias ξ.",
-        slider="Noiseless rocking at default N usually recovers σ,ξ,h to a few percent. Specular-only would not; the auxiliary rocking is why the table still fills.",
-        limits="pcov 1σ assumes Gaussian residuals of the normalised curve. Bounds σ∈[0.3,25], ξ∈[5, min(R_max,250)], h∈[0.15,0.95]. If curve_fit fails, the table shows the initial guess and ‘—’ errors.",
+        blurb="Joint least-squares of (A, σ, ξ, h) to three in-plane scans at α, 1.5α and 2.25α, in log-intensity, with the optics (|t|², q_z1, footprint) divided out.",
+        what="σ lives in the absolute scale and in how the scan changes with q_z, so one normalised line cannot fix it (review p.285: two or more out-of-plane angles). ξ and h come from the shape and the power-law tail.",
+        eq=r"$$\min_{A,\sigma,\xi,h}\ \sum_{\mathrm{scans}}\sum_{q_\parallel}\Bigl[\frac{\ln I-\ln A-\ln S(q_\parallel;\sigma,\xi,h)}{\varepsilon}\Bigr]^{2}$$",
+        inline=r"The relative error \(\varepsilon\) is 3% plus shot noise. The 1σ is from the Jacobian, inflated by \(\sqrt{\chi^{2}/\mathrm{dof}}\) when \(\chi^{2}/\mathrm{dof}>1\).",
+        scattering="A large χ²/dof means the model misses the data: resolution blur, islands, or a capillary surface fitted as self-affine. Errors are then a lower bound, not the true bias.",
+        slider="Add noise: the errors grow honestly. Switch to specular: only σ is returned. Tick islands: χ²/dof jumps.",
+        limits="Bounds σ∈[0.3,30], ξ∈[5, 0.4L], h∈[0.15,0.95]. Parameters at a bound are flagged. q∥ below 2π/L is excluded.",
     ),
     "fit_curves": Item(
         title="More about rebuilt C(R) / PSD",
@@ -469,6 +480,49 @@ ITEMS: dict[str, Item] = {
         scattering="Does not enter physics.",
         slider="Updates after every refresh. Copy from the box if you want to quote a setting.",
         limits="Not a NeXus file. No units metadata beyond the comments in this page.",
+    ),
+    "engine": Item(
+        title="More about the scattering engine",
+        blurb="Heightmap: phase-screen FFT of the actual surface. Analytic: closed-form Born/DWBA kernel for a Gaussian surface.",
+        what="The two agree when averaged over Gaussian realisations (tested). Only the heightmap engine can scatter from islands and shows speckle.",
+        eq=r"$$I_{\mathrm{heightmap}}\to\ \frac{e^{-q_z^{2}\sigma^{2}}}{q_z^{2}}\int d^{2}R\,\bigl(e^{q_z^{2}C}-1\bigr)e^{-i\mathbf{q}_\parallel\cdot\mathbf{R}}\quad(\text{ensemble average})$$",
+        inline=r"Differences of a few percent come from the finite periodic box (\(q_\parallel<2\pi/L\) is unresolved) and from the discrete grid.",
+        scattering="Analytic has no box: it resolves any q∥ but cannot represent non-Gaussian surfaces.",
+        slider="Switch to analytic with islands on: the detector stops responding to the islands.",
+        limits="Analytic uses the closed form on an R grid of max(6ξ, 0.45L).",
+    ),
+
+    "qpar": Item(
+        title="More about the q∥ range",
+        blurb="Upper end of the in-plane q axis (Å⁻¹). The lower end is the box resolution 2π/L.",
+        what="ξ and h show up near q∥ ~ 1/ξ and in the power-law tail q∥^{−(2+2h)}. The scan must reach there.",
+        eq=r"$$q_\parallel\approx k\cos\alpha\,\sin 2\theta_f,\qquad \tilde C(q_\parallel)\sim q_\parallel^{-(2+2h)}\ \ (q_\parallel\gtrsim 2\pi/\xi)$$",
+        inline=r"\(q_\parallel=0.157\) Å⁻¹ needs \(2\theta_f\approx 2.2^{\circ}\) at 1.54 Å.",
+        scattering="Too small a range: ξ and h are unidentified. The Nyquist limit π/dx = π N/L caps it for the heightmap.",
+        slider="Narrow it to 0.05 Å⁻¹ with ξ=40 Å and watch the fit errors on ξ, h grow.",
+        limits="Coplanar rocking cannot reach this range; that is why the in-plane scan exists.",
+    ),
+
+    "nreal": Item(
+        title="More about realisations averaged",
+        blurb="Number of independent surfaces (same statistics, different seeds) averaged by the heightmap engine. The first is the displayed map.",
+        what="A single realisation has chi-square speckle in each q∥ ring; averaging approaches the ensemble result.",
+        eq=r"$$\sigma_{\mathrm{rel}}(I)\approx 1/\sqrt{N_{\mathrm{pix}}(q_\parallel)\,N_{\mathrm{real}}}$$",
+        inline=r"\(N_{\mathrm{pix}}\) is the number of FFT pixels in the ring at \(q_\parallel\); it grows with \(q_\parallel\).",
+        scattering="Real experiments average over a large illuminated area; this mimics that. Set to 1 to see one surface's own speckle.",
+        slider="Raise it to smooth small-q∥ scatter; cost grows linearly.",
+        limits="Extra realisations share the statistics, not the displayed map.",
+    ),
+
+    "sample": Item(
+        title="More about sample length",
+        blurb="Sample length along the beam (mm). With the footprint option on, it limits how much of a grazing beam can be intercepted.",
+        what="Footprint length is H/sinα. Once it exceeds the sample length the specular signal drops and the diffuse gain saturates.",
+        eq=r"$$\alpha_{\mathrm{spill}}=\arcsin\!\bigl(H/L_s\bigr)$$",
+        inline=r"For \(H=50\) µm and \(L_s=10\) mm, \(\alpha_{\mathrm{spill}}\approx0.29^{\circ}\).",
+        scattering="Below α_spill the specular curve rolls off as sinα.",
+        slider="Shrink the sample to 1 mm and look at the low-q_z end of the specular scan.",
+        limits="Flat beam profile, no divergence.",
     ),
 }
 

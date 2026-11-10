@@ -30,10 +30,33 @@ import panel as pn
 
 try:
     from app.explain import explain_block, with_explain
+    from app.theme import (
+        BANNER_CSS,
+        CARD_CSS,
+        MARKDOWN_CSS,
+        TABLE_CSS,
+        Shadcn,
+        apply_mpl_style,
+        card,
+        install_global_css,
+        section,
+    )
 except ImportError:  # panel serve app/main.py
     from explain import explain_block, with_explain
-from xray_scattering.sim.analysis import analyse, fit_line_from_measurement
+    from theme import (
+        BANNER_CSS,
+        CARD_CSS,
+        MARKDOWN_CSS,
+        TABLE_CSS,
+        Shadcn,
+        apply_mpl_style,
+        card,
+        install_global_css,
+        section,
+    )
+from xray_scattering.sim.analysis import analyse, fit_surface
 from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
+from xray_scattering.sim.gisaxs import dwba_validity
 from xray_scattering.sim.correlations import g_of_C
 from xray_scattering.sim.forward import simulate_measurement
 from xray_scattering.sim.forward1d import born_scan_1d, xmax_for
@@ -45,10 +68,12 @@ from xray_scattering.sim.sweep import AXES, plot_report, run_diagnostic_sweep
 
 # MathJax must be loaded in the first extension() call. Bokeh ships
 # bokeh-mathjax.min.js; pn.serve(..., inline=True) avoids a CDN.
-pn.extension("mathjax", design="native")
+pn.extension("mathjax", design=Shadcn)
+install_global_css()
+apply_mpl_style()
 
 BANNER = (
-    "ILLUSTRATIVE TOY — not your sample, not measured data. "
+    "<b>Illustrative toy.</b> Not your sample and not measured data. "
     "The rebuilt map is a random-phase draw from the fitted C(R); it is not the original surface."
 )
 FOOTER = (
@@ -83,18 +108,24 @@ def _sliders():
 
     wav = pn.widgets.FloatSlider(name="λ (Å)", start=0.7, end=2.0, step=0.02, value=1.54)
     alpha = pn.widgets.FloatSlider(name="α (deg)", start=0.15, end=1.2, step=0.05, value=0.55)
-    scan = pn.widgets.Select(name="scan", options=["rocking", "specular", "qmap"], value="rocking")
+    scan = pn.widgets.Select(
+        name="scan", options=["inplane", "qmap", "specular", "rocking"], value="inplane"
+    )
+    engine = pn.widgets.Select(name="engine", options=["heightmap", "analytic"], value="heightmap")
+    qpar = pn.widgets.FloatSlider(name="q∥ max (Å⁻¹)", start=0.05, end=0.6, step=0.01, value=0.25)
+    nreal = pn.widgets.IntSlider(name="realisations", start=1, end=12, step=1, value=4)
+    sample = pn.widgets.FloatSlider(name="sample length (mm)", start=0.5, end=50.0, step=0.5, value=10.0)
     npts = pn.widgets.IntSlider(name="detector points", start=41, end=121, step=8, value=81)
-    rock = pn.widgets.FloatSlider(name="rock range (deg)", start=0.15, end=0.8, step=0.05, value=0.45)
+    rock = pn.widgets.FloatSlider(name="rock range (deg, legacy)", start=0.15, end=0.8, step=0.05, value=0.45)
     dq = pn.widgets.FloatSlider(name="resolution Δq (Å⁻¹)", start=0.0, end=0.02, step=0.001, value=0.002)
-    xic = pn.widgets.FloatSlider(name="ξ_coh (Å)", start=80.0, end=2000.0, step=20.0, value=600.0)
-    foot = pn.widgets.Checkbox(name="footprint 1/sinα", value=True)
-    dwba = pn.widgets.Checkbox(name="DWBA |T|² wings (toy)", value=False)
+    xic = pn.widgets.FloatSlider(name="ξ_coh (Å, legacy)", start=80.0, end=2000.0, step=20.0, value=600.0)
+    foot = pn.widgets.Checkbox(name="footprint and spill-over", value=True)
+    dwba = pn.widgets.Checkbox(name="DWBA (Yoneda, in-medium q_z)", value=False)
     noise = pn.widgets.FloatSlider(name="noise mix", start=0.0, end=1.0, step=0.05, value=0.0)
     pix = pn.widgets.FloatSlider(name="pixel Δq (Å⁻¹)", start=0.0, end=0.02, step=0.001, value=0.0)
     export = pn.widgets.Button(name="Copy params JSON")
     json_box = pn.widgets.TextAreaInput(name="session params (JSON)", height=120, disabled=True)
-    status = pn.pane.Markdown("", sizing_mode="stretch_width")
+    status = pn.pane.HTML("", stylesheets=[BANNER_CSS], sizing_mode="stretch_width", margin=(0, 0, 0, 4))
     return locals()
 
 
@@ -257,41 +288,28 @@ def _one_d_tab(explain):
 
     refresh()
 
-    intro = pn.pane.Markdown(
-        "### 1D surface (illustrative)\n\n"
-        "A height profile z(x), uniform in y. Born diffuse scattering along q_x at fixed q_z, "
-        "the 1D analogue of the q-map. Not measured data.",
+    controls = pn.Row(
+        section("Profile (truth)", fam, sigma, xi, h, N, L, seed),
+        section("Born scan", qz, qx_max, n_qx),
         sizing_mode="stretch_width",
-    )
-    left = pn.Column(
-        pn.pane.Markdown("#### Profile (truth)"),
-        fam,
-        sigma,
-        xi,
-        h,
-        N,
-        L,
-        seed,
-        sizing_mode="stretch_width",
-    )
-    right = pn.Column(
-        pn.pane.Markdown("#### Born scan"),
-        qz,
-        qx_max,
-        n_qx,
-        sizing_mode="stretch_width",
+        margin=0,
     )
     return pn.Column(
-        intro,
-        pn.Row(left, right, sizing_mode="stretch_width"),
-        status,
-        prof_plot,
-        explain("profile1d"),
-        scan_plot,
-        explain("sdiff1d"),
-        rec_plot,
-        explain("inversion1d"),
+        card(
+            "1D surface",
+            controls,
+            status,
+            description=(
+                "A height profile z(x), uniform in y. Born diffuse scattering along q_x at "
+                "fixed q_z, the 1D analogue of the q-map. Not measured data."
+            ),
+            flex="1 1 100%",
+        ),
+        card("Profile and C(x)", prof_plot, explain("profile1d"), flex="1 1 100%"),
+        card("Born scan", scan_plot, explain("sdiff1d"), flex="1 1 100%"),
+        card("Recovered C(x)", rec_plot, explain("inversion1d"), flex="1 1 100%"),
         sizing_mode="stretch_width",
+        margin=0,
         name="one-d-surface",
     )
 
@@ -304,7 +322,7 @@ def make_app():
     right_det = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
     right_c = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
     right_map = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
-    table = pn.pane.HTML("<p>fit vs true</p>")
+    table = pn.pane.HTML("", stylesheets=[TABLE_CSS], sizing_mode="stretch_width")
 
     def surface_params() -> SurfaceParams:
         return SurfaceParams(
@@ -327,6 +345,10 @@ def make_app():
             wavelength=float(w["wav"].value),
             alpha_deg=float(w["alpha"].value),
             scan=str(w["scan"].value),
+            engine=str(w["engine"].value),
+            qpar_max=float(w["qpar"].value),
+            n_real=int(w["nreal"].value),
+            sample_mm=float(w["sample"].value),
             n_pts=int(w["npts"].value),
             rock_range_deg=float(w["rock"].value),
             dq=float(w["dq"].value),
@@ -344,8 +366,9 @@ def make_app():
         mp = measure_params()
         surf = _surface_cached(sp.cache_key())
         det = simulate_measurement(surf, mp)
-        line = fit_line_from_measurement(surf, mp)
-        an = analyse(surf, line.qpar, line.intensity, line.qz_ref)
+        sf = fit_surface(surf, mp)
+        an = analyse(surf, np.array([]), np.array([]), det.qz_ref, fit=sf.params)
+        identified = not sf.unidentified_xi_h
 
         x = surf.x
         left_map.object = _heatmap(surf.z, x, "True z(x,y) — illustrative")
@@ -371,22 +394,38 @@ def make_app():
 
         fig, ax = plt.subplots(figsize=(5.2, 3.6))
         if det.scan == "qmap":
+            from matplotlib.colors import LogNorm
+
+            vals = np.clip(det.intensity, 1e-9, None)
             im = ax.imshow(
-                det.intensity,
+                vals,
                 origin="lower",
                 aspect="auto",
                 extent=[det.x[0], det.x[-1], det.y[0], det.y[-1]],
                 cmap="magma",
+                norm=LogNorm(vmin=float(vals.max()) * 1e-3, vmax=float(vals.max())),
             )
             ax.set_xlabel(det.xlabel)
             ax.set_ylabel(det.ylabel)
+            ax.grid(False)
             fig.colorbar(im, ax=ax, fraction=0.046, label="arb.")
+            if det.meta and mp.use_dwba:
+                ax.axhline(det.meta["alpha_c_deg"], color="w", ls=":", lw=1)
+                ax.text(det.x[-1], det.meta["alpha_c_deg"], "α_c ", color="w", fontsize=7,
+                        ha="right", va="bottom")
         else:
             ax.plot(det.x, det.intensity, "k")
             ax.set_xlabel(det.xlabel)
             ax.set_ylabel(det.ylabel)
-            if det.scan != "specular":
-                ax.set_yscale("log")
+            ax.set_yscale("log")
+            if det.scan == "inplane" and det.meta:
+                ax.axvspan(0.0, det.meta["q_res"], color="#e4e4e7", alpha=0.6, lw=0)
+                ax.text(det.meta["q_res"] * 0.5, 0.02, "unresolved", rotation=90, fontsize=6,
+                        color="#71717a", transform=ax.get_xaxis_transform(), ha="center")
+            if det.scan == "specular" and det.meta:
+                ax.axvline(det.meta["q_c"], color="#d97706", ls=":", lw=1)
+                ax.text(det.meta["q_c"], 0.04, " q_c", fontsize=7, color="#d97706",
+                        transform=ax.get_xaxis_transform())
         ax.set_title(det.title, fontsize=9)
         fig.tight_layout()
         right_det.object = fig
@@ -408,37 +447,57 @@ def make_app():
         fig.tight_layout()
         right_c.object = fig
 
-        right_map.object = _heatmap(
-            an.z_rebuild,
-            x,
-            "NOT the original — random-phase rebuild from fitted C(R)",
-            cmap="cividis",
-        )
+        if identified:
+            right_map.object = _heatmap(
+                an.z_rebuild,
+                x,
+                "NOT the original — random-phase rebuild from fitted C(R)",
+                cmap="cividis",
+            )
+        else:
+            fig, ax = plt.subplots(figsize=(4.6, 3.8))
+            ax.axis("off")
+            ax.text(0.5, 0.5, "ξ and h are unidentified\n(specular has no q∥)", ha="center",
+                    va="center", fontsize=10, color="#71717a")
+            right_map.object = fig
 
         def row(name, true, fit_pair):
             val, err = fit_pair
-            err_s = "—" if not np.isfinite(err) else f"{err:.2f}"
-            return f"<tr><td>{name}</td><td>{true:.3g}</td><td>{val:.3g}</td><td>{err_s}</td></tr>"
+            val_s = "—" if not np.isfinite(val) else f"{val:.3g}"
+            err_s = "—" if not np.isfinite(err) else f"{err:.2g}"
+            return f"<tr><td>{name}</td><td>{true:.3g}</td><td>{val_s}</td><td>{err_s}</td></tr>"
 
         html = (
-            "<table border='1' cellpadding='4'>"
-            "<tr><th>param</th><th>true</th><th>fit</th><th>1σ (curve_fit)</th></tr>"
+            "<table class='cs-table'>"
+            "<tr><th>Parameter</th><th>True</th><th>Fit</th><th>1σ</th></tr>"
             + row("σ (Å)", sp.sigma, an.fit["sigma"])
             + row("ξ (Å)", sp.xi, an.fit["xi"])
             + row("h", sp.h, an.fit["h"])
             + "</table>"
-            f"<p style='font-size:12px'>{an.note}</p>"
         )
-        if line.unidentified_xi_h:
+        html += f"<p class='cs-note'>{sf.note}</p>"
+        if identified:
+            html += f"<p class='cs-note'>{an.note}</p>"
+        if sp.islands:
             html += (
-                "<p style='font-size:12px'><b>Specular has no q∥ — ξ and h are unidentified.</b> "
-                "The auxiliary noiseless rocking kernel is a <i>cheat</i>, not a recovery.</p>"
+                "<p class='cs-note'><b>Islands on:</b> heights are no longer Gaussian, so σ, ξ, h are "
+                f"effective values. The map rms is {float(surf.z.std()):.3g} Å, not the σ slider.</p>"
             )
         table.object = html
         payload = params_to_json(sp, mp)
         w["json_box"].value = json.dumps(payload, indent=2)
         dt = time.perf_counter() - t0
-        w["status"].object = f"**Update** {dt:.2f}s · N={sp.N} · scan={mp.scan} · illustrative"
+        v = dwba_validity(mp.alpha_deg, float(surf.z.std()), sp.xi, mp.wavelength)
+        warn = ""
+        if v["kz_sigma"] > 0.5 or v["xi_kz2_over_k0"] > 0.1:
+            warn = (
+                f" · <span style='color:#b45309'><b>DWBA validity:</b> k_zσ={v['kz_sigma']:.2f}, "
+                f"ξk_z²/k₀={v['xi_kz2_over_k0']:.2f}</span>"
+            )
+        w["status"].object = (
+            f"<span class='cs-muted'>Updated in <b>{dt:.2f}s</b> · N={sp.N} · "
+            f"scan={mp.scan} · {mp.engine} · illustrative{warn}</span>"
+        )
 
     def reroll(_):
         w["seed"].value = int(w["seed"].value) + 1
@@ -481,6 +540,10 @@ def make_app():
         w["wav"],
         w["alpha"],
         w["scan"],
+        w["engine"],
+        w["qpar"],
+        w["nreal"],
+        w["sample"],
         w["npts"],
         w["rock"],
         w["dq"],
@@ -494,7 +557,9 @@ def make_app():
         widget.param.watch(lambda *a, **k: schedule_refresh(), "value")
 
     def copy_json(_):
-        w["status"].object = "Params JSON is in the box below (session only)."
+        w["status"].object = (
+            "<span class='cs-muted'>Params JSON is in the box below (session only).</span>"
+        )
 
     w["export"].on_click(copy_json)
 
@@ -503,7 +568,7 @@ def make_app():
     # Diagnostic sweep: locked surface, Run only (not on slider ticks).
     sweep_cache: dict = {"report": None, "fig": None}
     hold_ideal = pn.widgets.Checkbox(
-        name="Hold other knobs at ideal (noiseless, Δq=0, ξ_coh=2000 Å, rocking, no footprint)",
+        name="Hold other knobs at ideal (noiseless, Δq=0, in-plane scan, no footprint)",
         value=True,
     )
     knee_w = pn.widgets.FloatSlider(
@@ -519,7 +584,7 @@ def make_app():
     axes_w = pn.widgets.MultiChoice(
         name="axes to sweep",
         options=list(AXES),
-        value=["xi_coh"],
+        value=["qpar_max"],
         max_items=len(AXES),
     )
     run_sweep_btn = pn.widgets.Button(
@@ -603,10 +668,12 @@ def make_app():
     def _with(widget, key: str):
         return with_explain(widget, key, sink=explain_panes)
 
-    show_ex = pn.widgets.Checkbox(name="Show explanations", value=True)
+    show_ex = pn.widgets.Switch(name="Show explanations", value=True, margin=(10, 10, 0, 10))
+    show_ex_row = show_ex
 
-    left = pn.Column(
-        pn.pane.Markdown("### Surface (truth)"),
+    # Controls live in the sidebar; results are cards in the main area.
+    surface_controls = section(
+        "Surface (truth)",
         _with(w["fam"], "family"),
         _with(w["sigma"], "sigma"),
         _with(w["xi"], "xi"),
@@ -619,46 +686,84 @@ def make_app():
         _with(w["delta"], "delta"),
         _with(w["iR"], "island_R"),
         _with(w["idd"], "island_d"),
-        left_map,
-        _explain("heatmap"),
-        left_c,
-        _explain("CR"),
-        _explain("gR"),
-        _explain("psd"),
-        sizing_mode="stretch_width",
     )
-    right = pn.Column(
-        pn.pane.Markdown("### Toy lab measurement"),
+    lab_controls = section(
+        "Toy lab measurement",
         _with(w["wav"], "wavelength"),
         _with(w["alpha"], "alpha"),
         _with(w["scan"], "scan"),
+        _with(w["engine"], "engine"),
         _with(w["npts"], "npts"),
-        _with(w["rock"], "rock"),
+        _with(w["qpar"], "qpar"),
+        _with(w["nreal"], "nreal"),
         _with(w["dq"], "dq"),
-        _with(w["xic"], "xic"),
         _with(w["foot"], "foot"),
+        _with(w["sample"], "sample"),
+        _with(w["rock"], "rock"),
+        _with(w["xic"], "xic"),
         _with(w["dwba"], "dwba"),
         _with(w["noise"], "noise"),
         _with(w["pix"], "pix"),
-        right_det,
-        _explain("detector"),
-        right_c,
-        _explain("fit_curves"),
-        right_map,
-        _explain("rebuild"),
-        table,
-        _explain("fit_table"),
-        w["export"],
-        w["json_box"],
-        _explain("json"),
+    )
+    results = pn.FlexBox(
+        card(
+            "True surface",
+            left_map,
+            _explain("heatmap"),
+            description="The simulated height field z(x, y) the toy lab measures.",
+        ),
+        card(
+            "Simulated detector",
+            right_det,
+            _explain("detector"),
+            description="What the toy lab records for the current scan settings.",
+        ),
+        card(
+            "C(R), g(R) and PSD",
+            left_c,
+            _explain("CR"),
+            _explain("gR"),
+            _explain("psd"),
+            description="Correlation, height-difference and power-spectrum views of the true surface.",
+            flex="1 1 100%",
+        ),
+        card(
+            "Fit vs true",
+            right_c,
+            _explain("fit_curves"),
+            description="Shapes only; recovered from the measured line.",
+            flex="1 1 100%",
+        ),
+        card(
+            "Rebuilt surface",
+            right_map,
+            _explain("rebuild"),
+            description="A random-phase draw from the fitted C(R), not the original surface.",
+        ),
+        card(
+            "Fitted parameters",
+            table,
+            _explain("fit_table"),
+            description="Recovered σ, ξ and h against the values you set.",
+        ),
+        card(
+            "Session parameters",
+            w["export"],
+            w["json_box"],
+            _explain("json"),
+            description="Everything needed to reproduce this view.",
+        ),
+        flex_wrap="wrap",
+        gap="16px",
         sizing_mode="stretch_width",
+        margin=0,
     )
     notation_inline = pn.pane.LaTeX(
-        r"Notation (inline): \(\sigma\) rms height, \(\xi\) cutoff, "
+        r"Notation: \(\sigma\) rms height, \(\xi\) cutoff, "
         r"\(h\) Hurst, \(C(R)=\langle z(R)z(0)\rangle\).",
         renderer="mathjax",
         sizing_mode="stretch_width",
-        styles={"font-size": "16px"},
+        styles={"font-size": "14px"},
     )
     notation_display = pn.pane.LaTeX(
         r"$$S_{\mathrm{diff}}\propto"
@@ -666,9 +771,17 @@ def make_app():
         r"\int_0^{\infty} R\,dR\,J_0(q_\parallel R)\bigl(e^{q_z^{2}C}-1\bigr)$$",
         renderer="mathjax",
         sizing_mode="stretch_width",
-        styles={"font-size": "16px"},
+        styles={"font-size": "14px"},
     )
     explain_panes.extend([notation_inline, notation_display])
+    notation_card = card(
+        "Notation",
+        notation_inline,
+        notation_display,
+        description="Symbols and the Born diffuse-scattering kernel used throughout.",
+        flex="0 0 auto",
+    )
+    explain_panes.append(notation_card)
 
     def _set_explain_visible(*_a, **_k):
         vis = bool(show_ex.value)
@@ -696,25 +809,49 @@ def make_app():
     wasm_note = ""
     if in_pyodide():
         wasm_note = (
-            "\n\nRunning in **WebAssembly** in this browser. Grid size N is capped at 96 "
+            "<br>Running in <b>WebAssembly</b> in this browser. Grid size N is capped at 96 "
             "and updates are slower than the local Panel server (python -m app). "
-            "A full diagnostic sweep is slow in WASM — run one axis (coherence) with 6 points."
+            "A full diagnostic sweep is slow in WASM; run one axis (q∥ range) with 6 points."
         )
-    return pn.Column(
-        pn.pane.Markdown(f"# Live surface scattering (illustrative)\n\n{BANNER}{wasm_note}"),
-        show_ex,
-        w["status"],
-        notation_inline,
-        notation_display,
-        pn.Tabs(
-            ("Live view", pn.Row(left, right, sizing_mode="stretch_width")),
-            ("Diagnostic sweep", diag_body),
-            ("1D surface", one_d_body),
-            sizing_mode="stretch_width",
-        ),
-        pn.pane.Markdown(f"---\n{FOOTER}"),
+    banner = pn.pane.HTML(
+        f"<div class='cs-alert'><div>{BANNER}{wasm_note}</div></div>",
+        stylesheets=[BANNER_CSS],
         sizing_mode="stretch_width",
+        margin=0,
     )
+    footer = pn.pane.Markdown(
+        FOOTER, stylesheets=[MARKDOWN_CSS], sizing_mode="stretch_width", margin=(8, 0, 0, 0)
+    )
+    badge = pn.pane.HTML(
+        "<span class='cs-badge'>Illustrative · not measured data</span>",
+        stylesheets=[BANNER_CSS],
+        margin=(14, 0, 0, 0),
+    )
+
+    live_view = pn.Column(
+        pn.Row(w["status"], sizing_mode="stretch_width", margin=0),
+        notation_card,
+        results,
+        sizing_mode="stretch_width",
+        margin=0,
+    )
+    tabs = pn.Tabs(
+        ("Live view", live_view),
+        ("Diagnostic sweep", card("Diagnostic sweep", diag_body, flex="1 1 100%")),
+        ("1D surface", one_d_body),
+        sizing_mode="stretch_width",
+        dynamic=False,
+    )
+
+    template = pn.template.VanillaTemplate(
+        title="X-ray scattering",
+        design=Shadcn,
+        header=[badge],
+        sidebar=[show_ex_row, surface_controls, lab_controls],
+        main=[banner, tabs, footer],
+        sidebar_width=380,
+    )
+    return template
 
 
 def serve(port: int = 5009, show: bool = False, **kwargs):
