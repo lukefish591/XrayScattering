@@ -54,6 +54,7 @@ except ImportError:  # panel serve app/main.py
         install_global_css,
         section,
     )
+from xray_scattering.sim import bornagain_fesi as ba_fesi
 from xray_scattering.sim.analysis import analyse, fit_surface
 from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
 from xray_scattering.sim.gisaxs import dwba_validity
@@ -68,7 +69,10 @@ from xray_scattering.sim.sweep import AXES, plot_report, run_diagnostic_sweep
 
 # MathJax must be loaded in the first extension() call. Bokeh ships
 # bokeh-mathjax.min.js; pn.serve(..., inline=True) avoids a CDN.
-pn.extension("mathjax", design=Shadcn)
+_exts = ["mathjax"]
+if sys.platform != "emscripten":
+    _exts.append("vtk")  # rotatable 3D pane for the BornAgain tab
+pn.extension(*_exts, design=Shadcn)
 install_global_css()
 apply_mpl_style()
 
@@ -325,6 +329,232 @@ def _one_d_tab(explain):
         sizing_mode="stretch_width",
         margin=0,
         name="one-d-surface",
+    )
+
+
+@lru_cache(maxsize=8)
+def _ba_specular_cached(p):
+    return ba_fesi.specular(p)
+
+
+@lru_cache(maxsize=6)
+def _ba_offspec_cached(p, n):
+    return ba_fesi.offspec(p, n=n)
+
+
+def _vtk_window(p, size_nm: float, zscale: float, seed: int = 0, res: int = 96):
+    """vtkRenderWindow of the rough interfaces; Panel's VTK pane makes it rotatable."""
+    import vtkmodules.all as vtk
+
+    half, surfs = ba_fesi.interface_surfaces(p, size_nm, seed, res)
+    ren = vtk.vtkRenderer()
+    ren.SetBackground(1.0, 1.0, 1.0)
+    for X, Y, Z, rgb in surfs:
+        grid = vtk.vtkStructuredGrid()
+        grid.SetDimensions(X.shape[1], X.shape[0], 1)
+        pts = vtk.vtkPoints()
+        for xv, yv, zv in zip(X.ravel(), Y.ravel(), (Z * zscale).ravel()):
+            pts.InsertNextPoint(float(xv), float(yv), float(zv))
+        grid.SetPoints(pts)
+        geo = vtk.vtkGeometryFilter()
+        geo.SetInputData(grid)
+        geo.Update()
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputData(geo.GetOutput())
+        actor = vtk.vtkActor()
+        actor.SetMapper(mapper)
+        prop = actor.GetProperty()
+        prop.SetColor(*rgb)
+        prop.SetOpacity(0.55)
+        prop.SetAmbient(0.35)
+        prop.SetDiffuse(0.7)
+        ren.AddActor(actor)
+    win = vtk.vtkRenderWindow()
+    win.AddRenderer(ren)
+    win.OffScreenRenderingOn()
+    ren.ResetCamera()
+    ren.GetActiveCamera().Azimuth(30)
+    ren.GetActiveCamera().Elevation(-40)  # oblique view of the stack
+    ren.ResetCamera()
+    return win
+
+
+def _bornagain_tab(explain):
+    """Fe/Si multilayer in BornAgain: live specular, off-specular map on demand."""
+    if not ba_fesi.available():
+        note = (
+            "BornAgain 25 is not installed in this Python (or this is the WebAssembly build). "
+            "It has no macOS wheels on PyPI; see explorations/README.md section 7 for the "
+            "source build, then `pip install` the wheel into this venv."
+        )
+        return pn.Column(
+            card("BornAgain Fe/Si", pn.pane.Markdown(note), flex="1 1 100%"),
+            sizing_mode="stretch_width",
+            margin=0,
+            name="bornagain",
+        )
+
+    d = ba_fesi.FeSiParams()
+    sigma = pn.widgets.FloatSlider(name="σ (Å)", start=0.5, end=12.0, step=0.25, value=d.sigma)
+    h = pn.widgets.FloatSlider(name="Hurst h", start=0.1, end=1.0, step=0.05, value=d.hurst)
+    eta_x = pn.widgets.DiscreteSlider(
+        name="η_x in-plane (Å)", options=[100, 200, 300, 500, 1000, 2000, 3000, 10000], value=1000
+    )
+    eta_z = pn.widgets.DiscreteSlider(
+        name="η_z out-of-plane (Å)", options=[10, 30, 100, 300, 1000, 10000, 100000], value=100000
+    )
+    nb = pn.widgets.IntSlider(name="bilayers", start=2, end=20, step=1, value=d.n_bilayers)
+    d_fe = pn.widgets.FloatSlider(name="Fe thickness (Å)", start=10.0, end=100.0, step=1.0, value=d.d_fe)
+    d_si = pn.widgets.FloatSlider(name="Si thickness (Å)", start=10.0, end=100.0, step=1.0, value=d.d_si)
+    res = pn.widgets.Select(name="off-spec grid", options=[30, 50, 80], value=30)
+    live = pn.widgets.Checkbox(name="update off-specular live", value=True)
+    run = pn.widgets.Button(name="Run off-specular", button_type="primary")
+    presets = {
+        "default (conformal)": dict(sigma=5.0, h=0.5, eta_x=1000, eta_z=100000, nb=10, d_fe=40.0, d_si=60.0),
+        "uncorrelated": dict(eta_z=10),
+        "partially correlated": dict(eta_z=300),
+        "smooth": dict(sigma=1.5),
+        "rough, short-range": dict(sigma=10.0, eta_x=200),
+        "exaggerated for 3D view": dict(sigma=15.0, eta_x=300, nb=3),
+    }
+    preset = pn.widgets.Select(name="preset", options=list(presets), value="default (conformal)")
+    reset = pn.widgets.Button(name="Reset all")
+    size_nm = pn.widgets.IntSlider(name="3D patch (nm)", start=50, end=400, step=10, value=100)
+    zexag = pn.widgets.IntSlider(name="vertical exaggeration (x)", start=1, end=20, step=1, value=5)
+    view3d = pn.widgets.Button(name="Open BornAgain 3D window")
+
+    spec_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    off_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    status = pn.pane.Markdown("", sizing_mode="stretch_width")
+
+    def params():
+        return ba_fesi.FeSiParams(
+            sigma=float(sigma.value),
+            hurst=float(h.value),
+            eta_x=float(eta_x.value),
+            eta_z=float(eta_z.value),
+            n_bilayers=int(nb.value),
+            d_fe=float(d_fe.value),
+            d_si=float(d_si.value),
+        )
+
+    render3d = pn.pane.VTK(
+        _vtk_window(params(), float(size_nm.value), float(zexag.value)),
+        height=460, sizing_mode="stretch_width", orientation_widget=True,
+    )
+
+    def refresh_specular():
+        p = params()
+        q, R = _ba_specular_cached(p)
+        fig, ax = plt.subplots(figsize=(5.6, 3.4))
+        ax.semilogy(q, np.maximum(R, 1e-16), "k")
+        ax.set_xlabel(r"$q_z$ (Å$^{-1}$)")
+        ax.set_ylabel("R")
+        ax.set_ylim(1e-12, 2)
+        ax.set_title(f"Specular, {p.n_bilayers} x (Fe {p.d_fe:g} Å / Si {p.d_si:g} Å)", fontsize=9)
+        fig.tight_layout()
+        spec_plot.object = fig
+
+    def refresh_offspec(*_):
+        t0 = time.perf_counter()
+        p = params()
+        ai, af, I = _ba_offspec_cached(p, int(res.value))
+        fig, ax = plt.subplots(figsize=(5.6, 4.2))
+        im = ax.pcolormesh(ai, af, np.log10(np.maximum(I, 1e-14)), shading="auto", vmin=-10, vmax=-1)
+        ax.plot([ai[0], ai[-1]], [ai[0], ai[-1]], "w--", lw=0.6)
+        b = ba_fesi.bragg_alpha(p)
+        ax.axhline(b, color="w", lw=0.5, ls=":")
+        ax.axvline(b, color="w", lw=0.5, ls=":")
+        ax.set_xlabel(r"$\alpha_i$ (deg)")
+        ax.set_ylabel(r"$\alpha_f$ (deg)")
+        ax.set_title("Off-specular, log10 I (dashed: specular, dotted: 1st Bragg)", fontsize=8)
+        ax.grid(False)
+        fig.colorbar(im, ax=ax, fraction=0.046)
+        fig.tight_layout()
+        off_plot.object = fig
+        status.object = (
+            f"**Off-specular** {time.perf_counter() - t0:.1f}s · {res.value}x{res.value} · "
+            f"Bragg α≈{b:.2f}° · illustrative"
+        )
+
+    def refresh_3d():
+        try:
+            render3d.object = _vtk_window(params(), float(size_nm.value), float(zexag.value))
+        except Exception as exc:
+            status.object = f"3D view unavailable: {exc}"
+
+    def apply_preset(*_):
+        vals = {**presets["default (conformal)"], **presets[preset.value]}
+        for name, w in (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z),
+                        ("nb", nb), ("d_fe", d_fe), ("d_si", d_si)):
+            if name in vals:
+                w.value = vals[name]
+
+    def reset_all(*_):
+        preset.value = "default (conformal)"
+        for name, w in (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z),
+                        ("nb", nb), ("d_fe", d_fe), ("d_si", d_si)):
+            w.value = presets["default (conformal)"][name]
+
+    def open_window(*_):
+        try:
+            ba_fesi.sample_3d(params(), float(size_nm.value), 0, window_size=(1100, 800),
+                              elevation=15, azimuth=30)
+        except Exception as exc:
+            status.object = f"3D window unavailable: {exc}"
+
+    spec_debounced = _debounced(refresh_specular)
+    r3d_debounced = _debounced(refresh_3d)
+    off_debounced = _debounced(lambda: live.value and refresh_offspec())
+    for widget in (sigma, h, eta_x, eta_z, nb, d_fe, d_si):
+        widget.param.watch(lambda *a, **k: spec_debounced(), "value")
+        widget.param.watch(lambda *a, **k: off_debounced(), "value")
+        widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
+    for widget in (size_nm, zexag):
+        widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
+    preset.param.watch(apply_preset, "value")
+    reset.on_click(reset_all)
+    view3d.on_click(open_window)
+    res.param.watch(lambda *a, **k: off_debounced(), "value")
+    run.on_click(refresh_offspec)
+
+    refresh_specular()
+    refresh_offspec()
+    refresh_3d()
+
+    def ctl(*parts):
+        for sec in parts:
+            for w in sec.objects[1:]:  # skip the heading pane
+                w.sizing_mode = "fixed"
+                w.width = 230
+        return pn.Column(*parts, width=240, margin=(0, 20, 0, 0))
+
+    controls = pn.FlexBox(
+        ctl(section("Roughness", sigma, h, eta_x, eta_z)),
+        ctl(section("Stack", nb, d_fe, d_si)),
+        ctl(section("Presets and 3D", preset, reset, size_nm, zexag, view3d)),
+        ctl(section("Off-specular", res, live, run)),
+        flex_wrap="wrap",
+        sizing_mode="stretch_width",
+        margin=0,
+    )
+    return pn.Column(
+        card(
+            "BornAgain Fe/Si multilayer",
+            controls,
+            status,
+            description=(
+                "Full DWBA with per-interface roughness and out-of-plane correlation. "
+                "Placeholder layer values, not measured data."
+            ),
+            flex="1 1 100%",
+        ),
+        card("Real space (drag to rotate, scroll to zoom)", render3d, flex="1 1 100%"),
+        card("Off-specular map", off_plot, explain("bornagain"), flex="1 1 100%"),
+        card("Specular reflectivity", spec_plot, flex="1 1 100%"),
+        sizing_mode="stretch_width",
+        margin=0,
+        name="bornagain",
     )
 
 
@@ -819,6 +1049,7 @@ def make_app():
     )
 
     one_d_body = _one_d_tab(_explain)
+    ba_body = _bornagain_tab(_explain)
 
     wasm_note = ""
     if in_pyodide():
@@ -853,6 +1084,7 @@ def make_app():
         ("Live view", live_view),
         ("Diagnostic sweep", card("Diagnostic sweep", diag_body, flex="1 1 100%")),
         ("1D surface", one_d_body),
+        ("BornAgain Fe/Si", ba_body),
         sizing_mode="stretch_width",
         dynamic=False,
     )

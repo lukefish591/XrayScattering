@@ -110,3 +110,11 @@ The **Show explanations** toggle still hides every blurb and More-about accordio
 - DWBA uses vacuum q and Pyrex-like n from PRB Sec. V as an optical illustration; in-medium q<sub>z</sub>' is omitted.
 - Intensities omit (Nb)², area, and flux — shapes only.
 - The rebuilt map is statistically equivalent (approximately), never a phase retrieval of z(x,y).
+
+## BornAgain Fe/Si tab (optional)
+
+The **BornAgain Fe/Si** tab runs a real DWBA engine (BornAgain 25) on a 10-bilayer Fe/Si stack: live specular reflectivity plus an off-specular map, with sliders for σ, Hurst h, in-plane η<sub>x</sub>, out-of-plane η<sub>z</sub>, bilayers and layer thicknesses. The map updates live at 30x30 (about 1-2 s); pick 50 or 80 and press **Run off-specular** for finer maps (3 s, 8 s). Layer values are placeholders.
+
+The same tab shows a **real-space 3D view** of one random realisation (red Fe, blue Si sheets). Drag to rotate, scroll to zoom; it updates live as you move the sliders. A **vertical exaggeration** slider stretches z so small roughness is visible, and **3D patch (nm)** sets the lateral area. **Presets** (conformal, uncorrelated, smooth, rough, exaggerated) and **Reset all** change several sliders at once. **Open BornAgain 3D window** launches BornAgain's own VTK viewer on the machine running the server (local runs only). The view uses BornAgain's interface height maps with Panel's VTK pane, so it needs `vtk` (installed with the BornAgain wheel) and is absent from the WebAssembly build.
+
+BornAgain has no macOS wheels on PyPI from v22, so it is **not** in `pyproject.toml`. Without it the tab shows an install note. It is also absent from the WebAssembly build. Install steps: `explorations/README.md` section 7; then `pip install` the built wheel into `.venv`. Physics: `src/xray_scattering/sim/bornagain_fesi.py`.

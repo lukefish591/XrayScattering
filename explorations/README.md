@@ -106,6 +106,31 @@ Toy film t=400 Å on a substrate (Physica (12)-style).
 
 ---
 
+## 7. BornAgain: Fe/Si multilayer, off-specular (separate venv)
+
+`07_bornagain_fesi.py` uses **BornAgain 25.0** (full DWBA, per-interface roughness with cross-correlation), not our toy Born code. It is a standalone version of the model in `interdiff_ba.py` (Artur's GenX-derived library, which needs his `interdiff` module and so does not run here).
+
+BornAgain has no macOS wheels on PyPI from v22 on, so it lives in its own venv `.venv-ba` and was built from source (v25.0.0 plus libheinz 4.1.0 and libformfactor 0.5.1, Homebrew cmake/fftw/gsl/libcerf/boost/libtiff). Run from the repo root, not `explorations/`:
+
+```bash
+.venv-ba/bin/python explorations/07_bornagain_fesi.py   # ~1 min
+```
+
+Plots: `07a_specular_sigma.png` (R vs σ), `07b_offspec_eta_z.png` (conformal → uncorrelated), `07c_offspec_eta_x.png` (in-plane ξ). Bragg sheets (constant q<sub>z</sub>) appear only when interfaces are correlated out of plane and narrow as η<sub>x</sub> grows. Layer values are **placeholders** (approx. Cu Kα δ, β; made-up thicknesses).
+
+### 3D real-space view (`08_bornagain_3d.py`)
+
+The 3D window that pops up when you run BornAgain's docs examples is `ba.showSample3D`: a VTK viewer, in a separate process, that draws one random realisation of the stack with its rough interfaces (σ, h, η<sub>x</sub>, η<sub>z</sub>). `08_bornagain_3d.py` does this for our Fe/Si model (red = Fe, blue = Si):
+
+```bash
+.venv-ba/bin/python explorations/08_bornagain_3d.py                 # montage PNGs, ~15 s
+.venv-ba/bin/python explorations/08_bornagain_3d.py --show --eta-z 10   # interactive window
+```
+
+`08a` η<sub>z</sub>, `08b` η<sub>x</sub>, `08c` σ sweeps; `08d` puts the real-space render above the off-specular map it produces. What to look for: **conformal** (large η<sub>z</sub>) interfaces repeat the one below, so the stack looks like parallel sheets and the map has Bragg sheets; **uncorrelated** interfaces wander independently and the map is a smooth haze. Larger η<sub>x</sub> gives wider, smoother features; larger σ gives taller relief. The renders use σ=15 Å and 3 bilayers (exaggerated; a real 5 Å relief is invisible on a 100 nm patch).
+
+---
+
 ## Caveats (do not over-read the toys)
 
 - Hankel integrals use a finite R<sub>max</sub> and a cosine taper; very small h still has a long C(R) tail.

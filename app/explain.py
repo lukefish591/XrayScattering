@@ -461,6 +461,16 @@ ITEMS: dict[str, Item] = {
         slider="Raising q_x max improves short-range recovery. The profile's empirical C needs no scattering and is the reference for the draw.",
         limits="The phase of z is not recovered, only C. One q_z value is used for the inversion.",
     ),
+    "bornagain": Item(
+        title="More about the BornAgain Fe/Si model",
+        blurb="A real DWBA engine (BornAgain 25) on a 10-bilayer Fe/Si stack with rough interfaces. Sheets of intensity at fixed q_z appear only when roughness is correlated from layer to layer.",
+        what="Each interface has rms roughness σ, Hurst exponent h and in-plane correlation length η_x. Interfaces are tied together by an out-of-plane correlation length η_z: large η_z means every interface repeats the one below (conformal), small η_z means they are independent.",
+        eq=r"$$C_{jk}(R)=\sigma^{2}\,e^{-\lvert z_j-z_k\rvert/\eta_z}\,e^{-(R/\eta_x)^{2h}}$$",
+        inline=r"Conformal roughness puts diffuse intensity on Bragg sheets \(q_z=2\pi m/\Lambda\). The first sheet sits near \(\alpha=\arcsin(\lambda/2\Lambda)\), ignoring refraction.",
+        scattering="Specular reflectivity is Parratt-like with a Névot–Croce roughness factor per interface. Off-specular intensity is the DWBA diffuse term summed over interfaces with the cross-correlation above, integrated over a ±1° out-of-plane detector window.",
+        slider="η_z is the main knob: conformal gives sharp sheets, uncorrelated gives a smooth haze. Raising η_x narrows the sheets along q_x. Raising σ lowers the specular peaks and raises diffuse relative to specular.",
+        limits="Layer values are placeholders: approximate Cu Kα δ and β for Fe and Si, made-up thicknesses, λ fixed at 1.54 Å. Not Artur's sample and not the neutron, magnetic model of the Fe/Si paper. Needs the optional BornAgain install; absent in the WebAssembly build.",
+    ),
     "sweep": Item(
         title="More about the diagnostic sweep",
         blurb="Locks the current left-hand surface and sweeps one measurement knob at a time. Scores fitted C(R) and (σ, ξ, h) against the true surface — never RMSE of a rebuilt z(x,y). Click Run sweep; sliders do not trigger it.",

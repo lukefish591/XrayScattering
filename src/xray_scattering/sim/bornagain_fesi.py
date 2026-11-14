@@ -1,0 +1,153 @@
+"""BornAgain Fe/Si multilayer: specular and off-specular (optional dependency).
+
+BornAgain 25 is native code with no macOS wheels on PyPI, so it is imported
+lazily and every public function raises BornAgainUnavailable if it is missing.
+Call available() first. See explorations/README.md section 7 for the build.
+
+ILLUSTRATIVE layer values (approximate Cu K-alpha delta/beta for Fe and Si,
+made-up thicknesses). Not a real sample.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+
+import numpy as np
+
+WAVELENGTH = 1.54  # Å (Cu K-alpha); fixed so the delta/beta below stay valid
+FE = {"delta": 2.2e-5, "beta": 3.0e-6, "color": (0.80, 0.30, 0.20)}
+SI = {"delta": 7.6e-6, "beta": 1.8e-7, "color": (0.30, 0.50, 0.80)}
+
+
+class BornAgainUnavailable(RuntimeError):
+    pass
+
+
+def available() -> bool:
+    if sys.platform == "emscripten" or "pyodide" in sys.modules:
+        return False
+    try:
+        _ba()
+    except BornAgainUnavailable:
+        return False
+    return True
+
+
+def _ba():
+    try:
+        import bornagain as ba
+
+        ba.require_versions("bornagain>=25,<26")
+    except Exception as exc:  # ImportError or version mismatch
+        raise BornAgainUnavailable(f"BornAgain 25 not available: {exc}") from exc
+    return ba
+
+
+@dataclass(frozen=True)
+class FeSiParams:
+    sigma: float = 5.0  # rms roughness on every interface, Å
+    hurst: float = 0.5
+    eta_x: float = 1000.0  # in-plane correlation length, Å
+    eta_z: float = 1e5  # out-of-plane cross-correlation length, Å (huge = conformal)
+    n_bilayers: int = 10
+    d_fe: float = 40.0  # Å
+    d_si: float = 60.0  # Å
+
+    @property
+    def period(self) -> float:
+        return self.d_fe + self.d_si
+
+
+def bragg_alpha(p: FeSiParams, order: int = 1) -> float:
+    """Grazing angle (deg) of the m-th Bragg sheet, ignoring refraction."""
+    return float(np.degrees(np.arcsin(order * WAVELENGTH / (2 * p.period))))
+
+
+def build_sample(p: FeSiParams):
+    """Vacuum / [Fe, Si] x n / Si substrate. A layer's roughness is its top interface."""
+    ba = _ba()
+    A = ba.angstrom
+    transient = ba.ErfTransient()
+    cross = ba.CommonDepthCrosscorrelation(p.eta_z * A)
+
+    def rough():
+        return ba.Roughness(
+            ba.SelfAffineFractalModel(p.sigma * A, p.hurst, p.eta_x * A, 0.5), transient, cross
+        )
+
+    def mat(name, d):
+        return ba.RefractiveMaterial(name, d["color"], d["delta"], d["beta"])
+
+    s = ba.Sample()
+    s.addLayer(ba.Layer(ba.Vacuum()))
+    for _ in range(int(p.n_bilayers)):
+        s.addLayer(ba.Layer(mat("Fe", FE), p.d_fe * A, rough()))
+        s.addLayer(ba.Layer(mat("Si", SI), p.d_si * A, rough()))
+    s.addLayer(ba.Layer(mat("Si", SI), rough()))  # substrate
+    return s
+
+
+def specular(p: FeSiParams, a_min: float = 0.05, a_max: float = 4.0, npts: int = 400):
+    """Return (q_z in 1/Å, reflectivity)."""
+    ba = _ba()
+    scan = ba.AlphaScan(npts, a_min * ba.deg, a_max * ba.deg)
+    scan.setWavelength(WAVELENGTH * ba.angstrom)
+    r = ba.SpecularSimulation(scan, build_sample(p)).simulate()
+    a_i = np.degrees(np.array(r.xCenters()))
+    return 4 * np.pi / WAVELENGTH * np.sin(np.radians(a_i)), np.array(r.intensities())
+
+
+def offspec(p: FeSiParams, n: int = 100, a_max: float = 4.0):
+    """Return (alpha_i deg, alpha_f deg, I) with I shaped (n_af, n_ai)."""
+    ba = _ba()
+    scan = ba.AlphaScan(n, 0.1 * ba.deg, a_max * ba.deg)
+    scan.setWavelength(WAVELENGTH * ba.angstrom)
+    scan.setIntensity(1.0)
+    det = ba.OffspecDetector(n, 0.05 * ba.deg, a_max * ba.deg, -1 * ba.deg, 1 * ba.deg)
+    r = ba.OffspecSimulation(scan, build_sample(p), det).simulate()
+    return (
+        np.degrees(np.array(r.xCenters())),
+        np.degrees(np.array(r.yCenters())),
+        np.array(r.intensities()),
+    )
+
+
+def sample_3d(
+    p: FeSiParams,
+    size_nm: float = 100.0,
+    seed: int = 0,
+    filename: str | None = None,
+    **view,
+):
+    """3D view of one random realisation of the stack (BornAgain's VTK viewer).
+
+    With filename: export a PNG headlessly. Without: open an interactive window
+    in a separate process. size_nm is the lateral patch side in nm (1 nm = 10 Å).
+    Drawn at true scale, so small sigma looks nearly flat on a large patch.
+    """
+    ba = _ba()
+    return ba.showSample3D(build_sample(p), sample_size=size_nm, seed=seed, filename=filename, **view)
+
+
+def interface_surfaces(p: FeSiParams, size_nm: float = 100.0, seed: int = 0, res: int = 96):
+    """Rough interface height fields of one random realisation, for custom 3D views.
+
+    Returns (half_nm, surfaces) where each surface is (X, Y, Z, rgb) with X, Y, Z in nm
+    (res x res arrays) and rgb the colour of the layer below that interface. Uses
+    BornAgain's private scene builder (ba_view3d._buildScene3D), pinned to 25.x.
+    """
+    _ba()
+    from bornagain import ba_view3d
+
+    half = size_nm / 2.0
+    scene = ba_view3d._buildScene3D(build_sample(p), half, seed, int(res))
+    x = np.linspace(-half, half, int(res))
+    X, Y = np.meshgrid(x, x)
+    out = []
+    for ld in scene.layers:
+        m = ba_view3d._layer_top_roughness(ld)
+        if m is None:
+            continue
+        out.append((X, Y, ld.z_top + m, (ld.color.r, ld.color.g, ld.color.b)))
+    return half, out
