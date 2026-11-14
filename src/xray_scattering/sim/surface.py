@@ -82,8 +82,8 @@ def add_islands(z: np.ndarray, dx: float, p: SurfaceParams, rng: np.random.Gener
 
 def generate_surface(p: SurfaceParams) -> Surface:
     N = int(p.N)
-    if N < 16 or N > 5000:
-        raise ValueError("N must be between 16 and 5000")
+    if N < 16 or N > 8192:
+        raise ValueError("N must be between 16 and 8192")
     dx = float(p.L) / N
     rng = np.random.default_rng(int(p.seed))
 

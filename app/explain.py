@@ -169,7 +169,7 @@ ITEMS: dict[str, Item] = {
         inline=r"Nyquist: features smaller than \(\sim 2\Delta x\) cannot live on the grid.",
         scattering="N does not enter S_diff, which is computed from the analytic C(R), not from the pixel map. N does affect the empirical C from the heatmap and the rebuilt map.",
         slider="Bigger N: finer heatmap, empirical C closer to theory, slower updates. Default 96 is the performance target (well under a second).",
-        limits="The surface is periodic. N runs up to 5000 (≤96 in the browser build), but cost grows as N²: about 2 s at N=1024 and roughly 40 s and 3 GB per update at N=5000, once measurement and fit run too.",
+        limits="The surface is periodic. N runs up to 8192 (≤96 in the browser build), but cost grows as N²: about 2 s at N=1024 and roughly 40 s and 3 GB per update at N=5000 (about 8 GB at N=8192, which swaps on an 8 GB machine), once measurement and fit run too.",
     ),
     "L": Item(
         title="More about L (box)",

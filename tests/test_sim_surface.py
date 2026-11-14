@@ -46,7 +46,7 @@ def test_surface_n_limit_and_binned_autocorrelation_matches_loop():
     from xray_scattering.sim.surface import generate_surface
 
     with pytest.raises(ValueError):
-        generate_surface(SurfaceParams(N=5001))
+        generate_surface(SurfaceParams(N=8193))
 
     # The single-pass bincount must equal the straightforward per-bin mean.
     z = generate_surface(SurfaceParams(N=64, L=192.0, seed=4)).z

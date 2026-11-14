@@ -100,7 +100,7 @@ def _sliders():
     xi = pn.widgets.FloatSlider(name="ξ (Å)", start=10.0, end=120.0, step=2.0, value=40.0)
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.2, end=0.9, step=0.05, value=0.5)
     # Discrete steps: N spans two decades here. Large N is slow and memory-hungry (N² floats).
-    n_opts = [48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 5000]
+    n_opts = [48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 5000, 6144, 8192]
     if in_pyodide():
         n_opts = [n for n in n_opts if n <= 96]
     N = pn.widgets.DiscreteSlider(name="N (grid)", options=n_opts, value=96)
@@ -136,7 +136,7 @@ def _sliders():
     return locals()
 
 
-@lru_cache(maxsize=4)  # a 5000² surface is ~200 MB, so keep the cache small
+@lru_cache(maxsize=2)  # an 8192² surface is ~540 MB, so keep the cache small
 def _surface_cached(key: tuple):
     p = SurfaceParams(
         family=key[0],
