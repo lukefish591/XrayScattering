@@ -130,24 +130,68 @@ def sample_3d(
     return ba.showSample3D(build_sample(p), sample_size=size_nm, seed=seed, filename=filename, **view)
 
 
-def interface_surfaces(p: FeSiParams, size_nm: float = 100.0, seed: int = 0, res: int = 96):
-    """Rough interface height fields of one random realisation, for custom 3D views.
+def vtk_window(
+    p: FeSiParams,
+    size_nm: float = 100.0,
+    seed: int = 0,
+    res: int = 128,
+    zscale: float = 1.0,
+    beams: bool = True,
+    azimuth: float = 45.0,
+    elevation: float = 30.0,
+    window_size: tuple[int, int] = (900, 600),
+):
+    """A vtkRenderWindow that matches BornAgain's own 3D window (for Panel's VTK pane).
 
-    Returns (half_nm, surfaces) where each surface is (X, Y, Z, rgb) with X, Y, Z in nm
-    (res x res arrays) and rgb the colour of the layer below that interface. Uses
-    BornAgain's private scene builder (ba_view3d._buildScene3D), pinned to 25.x.
+    Reuses BornAgain's layer-slab drawing (ba_view3d._add_layer, same scaling,
+    materials, substrate block, beam arrows and camera as showSample3D), so the
+    browser view and the native window agree. zscale > 1 stretches the vertical
+    axis for visibility (1 = true proportions). Uses BornAgain's private
+    ba_view3d helpers, pinned to 25.x.
     """
     _ba()
-    from bornagain import ba_view3d
+    import math
 
-    half = size_nm / 2.0
-    scene = ba_view3d._buildScene3D(build_sample(p), half, seed, int(res))
-    x = np.linspace(-half, half, int(res))
-    X, Y = np.meshgrid(x, x)
-    out = []
-    for ld in scene.layers:
-        m = ba_view3d._layer_top_roughness(ld)
-        if m is None:
-            continue
-        out.append((X, Y, ld.z_top + m, (ld.color.r, ld.color.g, ld.color.b)))
-    return half, out
+    import vtkmodules.all as vtk
+    from bornagain import ba_view3d as bv
+
+    scene = bv._buildScene3D(build_sample(p), size_nm / 2.0, seed, int(res))
+    scale = bv._DISPLAY_R / scene.lateral_half_extent
+    view_half = bv._DISPLAY_R
+    shown = [(i, ld) for i, ld in enumerate(scene.layers) if not (i == 0 and ld.semi_infinite)]
+
+    ren = vtk.vtkRenderer()
+    ren.SetBackground(1.0, 1.0, 1.0)
+    for pos, (i, ld) in enumerate(shown):
+        bottom = bv._layer_top_roughness(scene.layers[i + 1]) if i + 1 < len(scene.layers) else None
+        bv._add_layer(ren, vtk, ld, scale, view_half, bottom, draw_bottom=pos + 1 == len(shown))
+    if zscale != 1.0:
+        for actor in ren.GetActors():
+            actor.SetScale(1.0, 1.0, float(zscale))
+
+    bounds = ren.ComputeVisiblePropBounds()
+    z_min, z_max = bounds[4:6] if bounds[4] <= bounds[5] else (0.0, 0.0)
+    if beams:
+        bv._add_beams(ren, vtk, view_half, bv._beam_endpoints(view_half, z_max))
+
+    win = vtk.vtkRenderWindow()
+    win.AddRenderer(ren)
+    win.SetSize(*window_size)
+    win.OffScreenRenderingOn()
+
+    # same camera framing as BornAgain's _show_scene
+    z_mid = (z_min + z_max) / 2.0
+    view_angle = math.radians(30)
+    aspect = window_size[0] / max(window_size[1], 1)
+    half_angle = min(view_angle / 2, math.atan(aspect * math.tan(view_angle / 2)))
+    radius = math.sqrt((2 * view_half) ** 2 + (2 * view_half) ** 2 + (z_max - z_min) ** 2) / 2
+    dist = radius / max(math.sin(half_angle), 1e-6) * 1.05
+    cam = ren.GetActiveCamera()
+    cam.SetViewAngle(math.degrees(view_angle))
+    cam.SetFocalPoint(0.0, 0.0, z_mid)
+    cam.SetPosition(*bv._camera_position(dist, z_mid, azimuth, elevation))
+    cam.SetViewUp(0, 0, 1)
+    cam.OrthogonalizeViewUp()
+    ren.ResetCamera()  # keep the direction, re-fit distance (the browser pane ignores ours)
+    cam.Zoom(1.1)
+    return win

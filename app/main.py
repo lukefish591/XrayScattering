@@ -342,43 +342,6 @@ def _ba_offspec_cached(p, n):
     return ba_fesi.offspec(p, n=n)
 
 
-def _vtk_window(p, size_nm: float, zscale: float, seed: int = 0, res: int = 96):
-    """vtkRenderWindow of the rough interfaces; Panel's VTK pane makes it rotatable."""
-    import vtkmodules.all as vtk
-
-    half, surfs = ba_fesi.interface_surfaces(p, size_nm, seed, res)
-    ren = vtk.vtkRenderer()
-    ren.SetBackground(1.0, 1.0, 1.0)
-    for X, Y, Z, rgb in surfs:
-        grid = vtk.vtkStructuredGrid()
-        grid.SetDimensions(X.shape[1], X.shape[0], 1)
-        pts = vtk.vtkPoints()
-        for xv, yv, zv in zip(X.ravel(), Y.ravel(), (Z * zscale).ravel()):
-            pts.InsertNextPoint(float(xv), float(yv), float(zv))
-        grid.SetPoints(pts)
-        geo = vtk.vtkGeometryFilter()
-        geo.SetInputData(grid)
-        geo.Update()
-        mapper = vtk.vtkPolyDataMapper()
-        mapper.SetInputData(geo.GetOutput())
-        actor = vtk.vtkActor()
-        actor.SetMapper(mapper)
-        prop = actor.GetProperty()
-        prop.SetColor(*rgb)
-        prop.SetOpacity(0.55)
-        prop.SetAmbient(0.35)
-        prop.SetDiffuse(0.7)
-        ren.AddActor(actor)
-    win = vtk.vtkRenderWindow()
-    win.AddRenderer(ren)
-    win.OffScreenRenderingOn()
-    ren.ResetCamera()
-    ren.GetActiveCamera().Azimuth(30)
-    ren.GetActiveCamera().Elevation(-40)  # oblique view of the stack
-    ren.ResetCamera()
-    return win
-
-
 def _bornagain_tab(explain):
     """Fe/Si multilayer in BornAgain: live specular, off-specular map on demand."""
     if not ba_fesi.available():
@@ -420,7 +383,7 @@ def _bornagain_tab(explain):
     preset = pn.widgets.Select(name="preset", options=list(presets), value="default (conformal)")
     reset = pn.widgets.Button(name="Reset all")
     size_nm = pn.widgets.IntSlider(name="3D patch (nm)", start=50, end=400, step=10, value=100)
-    zexag = pn.widgets.IntSlider(name="vertical exaggeration (x)", start=1, end=20, step=1, value=5)
+    zexag = pn.widgets.IntSlider(name="vertical exaggeration (x)", start=1, end=20, step=1, value=1)
     view3d = pn.widgets.Button(name="Open BornAgain 3D window")
 
     spec_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
@@ -439,7 +402,7 @@ def _bornagain_tab(explain):
         )
 
     render3d = pn.pane.VTK(
-        _vtk_window(params(), float(size_nm.value), float(zexag.value)),
+        ba_fesi.vtk_window(params(), float(size_nm.value), zscale=float(zexag.value)),
         height=460, sizing_mode="stretch_width", orientation_widget=True,
     )
 
@@ -479,7 +442,7 @@ def _bornagain_tab(explain):
 
     def refresh_3d():
         try:
-            render3d.object = _vtk_window(params(), float(size_nm.value), float(zexag.value))
+            render3d.object = ba_fesi.vtk_window(params(), float(size_nm.value), zscale=float(zexag.value))
         except Exception as exc:
             status.object = f"3D view unavailable: {exc}"
 
