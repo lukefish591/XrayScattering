@@ -403,7 +403,7 @@ def _bornagain_tab(explain):
 
     render3d = pn.pane.VTK(
         ba_fesi.vtk_window(params(), float(size_nm.value), zscale=float(zexag.value)),
-        height=460, sizing_mode="stretch_width", orientation_widget=True,
+        height=760, sizing_mode="stretch_width", orientation_widget=True,
     )
 
     def refresh_specular():

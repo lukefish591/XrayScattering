@@ -16,8 +16,8 @@ from dataclasses import dataclass
 import numpy as np
 
 WAVELENGTH = 1.54  # Å (Cu K-alpha); fixed so the delta/beta below stay valid
-FE = {"delta": 2.2e-5, "beta": 3.0e-6, "color": (0.80, 0.30, 0.20)}
-SI = {"delta": 7.6e-6, "beta": 1.8e-7, "color": (0.30, 0.50, 0.80)}
+FE = {"delta": 2.2e-5, "beta": 3.0e-6, "color": (0.90, 0.10, 0.05)}
+SI = {"delta": 7.6e-6, "beta": 1.8e-7, "color": (0.05, 0.30, 0.95)}
 
 
 class BornAgainUnavailable(RuntimeError):
@@ -137,6 +137,7 @@ def vtk_window(
     res: int = 128,
     zscale: float = 1.0,
     beams: bool = True,
+    opacity: float = 0.5,
     azimuth: float = 45.0,
     elevation: float = 30.0,
     window_size: tuple[int, int] = (900, 600),
@@ -165,9 +166,11 @@ def vtk_window(
     for pos, (i, ld) in enumerate(shown):
         bottom = bv._layer_top_roughness(scene.layers[i + 1]) if i + 1 < len(scene.layers) else None
         bv._add_layer(ren, vtk, ld, scale, view_half, bottom, draw_bottom=pos + 1 == len(shown))
-    if zscale != 1.0:
-        for actor in ren.GetActors():
+    for actor in ren.GetActors():
+        if zscale != 1.0:
             actor.SetScale(1.0, 1.0, float(zscale))
+        # BornAgain's native 0.3 opacity washes out in the browser viewer
+        actor.GetProperty().SetOpacity(float(opacity))
 
     bounds = ren.ComputeVisiblePropBounds()
     z_min, z_max = bounds[4:6] if bounds[4] <= bounds[5] else (0.0, 0.0)
