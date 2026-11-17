@@ -149,6 +149,18 @@ GROWTH_METHODS: dict[str, dict[str, float]] = {
 }
 
 
+def angles_to_q(ai_deg, af_deg):
+    """In-plane-of-incidence (q_x, q_z) in 1/Å on the (alpha_f, alpha_i) grid.
+
+    ai_deg has shape (n_ai,), af_deg (n_af,); both outputs are (n_af, n_ai),
+    matching offspec()'s intensity array. Vacuum values (no refraction):
+    q_x = k (cos af - cos ai), q_z = k (sin ai + sin af), k = 2 pi / lambda.
+    """
+    k = 2 * np.pi / WAVELENGTH
+    AI, AF = np.meshgrid(np.radians(ai_deg), np.radians(af_deg))
+    return k * (np.cos(AF) - np.cos(AI)), k * (np.sin(AI) + np.sin(AF))
+
+
 def bragg_alpha(p: FeSiParams, order: int = 1) -> float:
     """Grazing angle (deg) of the m-th Bragg sheet, ignoring refraction."""
     return float(np.degrees(np.arcsin(order * WAVELENGTH / (2 * p.period))))

@@ -76,3 +76,15 @@ def test_bornagain_tab_swaps_sidebar_controls():
     assert not surface.visible and not lab.visible and ba.visible
     tabs.active = 0
     assert surface.visible and lab.visible and not ba.visible
+
+
+def test_angles_to_q_specular_and_shape():
+    ai = np.array([0.5, 1.0, 2.0])
+    af = np.array([0.5, 1.0, 2.0, 3.0])
+    qx, qz = fesi.angles_to_q(ai, af)
+    assert qx.shape == qz.shape == (4, 3)
+    k = 2 * np.pi / fesi.WAVELENGTH
+    for i in range(3):  # specular: af == ai -> qx = 0, qz = 2k sin(a)
+        assert qx[i, i] == pytest.approx(0.0, abs=1e-15)
+        assert qz[i, i] == pytest.approx(2 * k * np.sin(np.radians(ai[i])))
+    assert qx[0, 2] > 0 > qx[3, 0]  # af < ai -> cos af > cos ai -> qx > 0

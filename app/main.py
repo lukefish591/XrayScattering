@@ -403,6 +403,9 @@ def _bornagain_tab(explain):
     )
     res = pn.widgets.Select(name="off-spec grid", options=[30, 50, 80], value=30)
     live = pn.widgets.Checkbox(name="update off-specular live", value=True)
+    map_axes = pn.widgets.RadioButtonGroup(
+        name="map axes", options=["q_x–q_z", "α_i–α_f"], value="q_x–q_z", button_type="default"
+    )
     run = pn.widgets.Button(name="Run off-specular", button_type="primary")
     presets = {
         "default (conformal)": dict(
@@ -491,20 +494,44 @@ def _bornagain_tab(explain):
         t0 = time.perf_counter()
         p = params()
         ai, af, I = _ba_offspec_cached(p, int(res.value))
-        fig, ax = plt.subplots(figsize=(5.6, 4.2))
-        im = ax.pcolormesh(ai, af, np.log10(np.maximum(I, 1e-14)), shading="auto", vmin=-10, vmax=-1)
-        ax.plot([ai[0], ai[-1]], [ai[0], ai[-1]], "w--", lw=0.6)
-        if is_tri():
-            extra = "trilayer, no Bragg sheets"
-            ax.set_title("Off-specular, log10 I (dashed: specular)", fontsize=8)
+        logI = np.log10(np.maximum(I, 1e-14))
+        period = getattr(p, "period", None)
+        fig, ax = plt.subplots(figsize=(5.6, 4.6))
+        if map_axes.value == "q_x–q_z":
+            # Same data on reciprocal-space axes: Bragg sheets become horizontal bands at
+            # q_z = 2 pi n / d and the specular ridge is the vertical line q_x = 0.
+            qx, qz = ba_fesi.angles_to_q(ai, af)
+            im = ax.pcolormesh(qx * 1e3, qz, logI, shading="nearest", vmin=-10, vmax=-1)
+            ax.axvline(0.0, color="w", lw=0.6, ls="--")
+            if period:
+                n = 1
+                while 2 * np.pi * n / period <= qz.max():
+                    qn = 2 * np.pi * n / period
+                    ax.axhline(qn, color="w", lw=0.6, ls=":", alpha=0.8)
+                    ax.text(qx.min() * 1e3, qn, f" {n}", color="w", fontsize=7, va="bottom")
+                    n += 1
+                extra = f"dotted: kinematic 2πn/{period:.1f} Å (refraction shifts low orders up)"
+                ttl = "Off-specular, log10 I (dashed: specular ridge, dotted: q_z = 2πn/d)"
+            else:
+                extra = "no periodic stack, no Bragg sheets"
+                ttl = "Off-specular, log10 I (dashed: specular ridge)"
+            ax.set_xlabel(r"$q_x$ ($10^{-3}$ Å$^{-1}$)")
+            ax.set_ylabel(r"$q_z$ (Å$^{-1}$)")
+            ax.set_title(ttl, fontsize=8)
         else:
-            b = ba_fesi.bragg_alpha(p)
-            extra = f"Bragg α≈{b:.2f}°"
-            ax.axhline(b, color="w", lw=0.5, ls=":")
-            ax.axvline(b, color="w", lw=0.5, ls=":")
-            ax.set_title("Off-specular, log10 I (dashed: specular, dotted: 1st Bragg)", fontsize=8)
-        ax.set_xlabel(r"$\alpha_i$ (deg)")
-        ax.set_ylabel(r"$\alpha_f$ (deg)")
+            im = ax.pcolormesh(ai, af, logI, shading="auto", vmin=-10, vmax=-1)
+            ax.plot([ai[0], ai[-1]], [ai[0], ai[-1]], "w--", lw=0.6)
+            if period:
+                b = ba_fesi.bragg_alpha(p)
+                extra = f"Bragg α≈{b:.2f}°"
+                ax.axhline(b, color="w", lw=0.5, ls=":")
+                ax.axvline(b, color="w", lw=0.5, ls=":")
+                ax.set_title("Off-specular, log10 I (dashed: specular, dotted: 1st Bragg)", fontsize=8)
+            else:
+                extra = "no periodic stack, no Bragg sheets"
+                ax.set_title("Off-specular, log10 I (dashed: specular)", fontsize=8)
+            ax.set_xlabel(r"$\alpha_i$ (deg)")
+            ax.set_ylabel(r"$\alpha_f$ (deg)")
         ax.grid(False)
         fig.colorbar(im, ax=ax, fraction=0.046)
         fig.tight_layout()
@@ -615,6 +642,7 @@ def _bornagain_tab(explain):
     reset.on_click(reset_all)
     view3d.on_click(open_window)
     res.param.watch(lambda *a, **k: off_debounced(), "value")
+    map_axes.param.watch(lambda *a, **k: refresh_offspec(), "value")  # replot only; result is cached
     run.on_click(refresh_offspec)
 
     show_sigmas()
@@ -660,7 +688,7 @@ def _bornagain_tab(explain):
         section("Roughness", sigma, h, eta_x, eta_z),
         multi_only[1],
         section("Presets and 3D", preset, reset, size_nm, zexag, view3d),
-        section("Off-specular", res, live, run),
+        section("Off-specular", map_axes, res, live, run),
         sizing_mode="stretch_width",
         margin=0,
         visible=False,
