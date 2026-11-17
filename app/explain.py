@@ -491,6 +491,16 @@ ITEMS: dict[str, Item] = {
         slider="Pt spacer picks a sample. σ scale multiplies every fitted width. Hurst h, η_x and η_z are free because the paper's diffuse-scan fit values (Supplementary Table I) are not in the published data.",
         limits="Cu Kα optical constants scaled by fitted density. The paper's specular data were at the Pt L3 edge (11.564 keV), where Pt's fitted density reads about 18% low from anomalous dispersion, so Pt is kept at bulk density here. The 8.3 nm sample was not measured by reflectivity; it uses the mean of the others. Widths are treated as pure roughness (the paper found little intermixing). No magnetism: BornAgain cannot model the resonant, helicity-dependent Pt signal.",
     ),
+    "wsi": Item(
+        title="More about the W/Si multilayers (Salditt et al. 1996)",
+        blurb="Five amorphous W/Si multilayers (60 bilayers, ~80–110 Å period) rf-sputtered at different Ar pressures and bias, from Salditt, Lott, Metzger, Peisl, Vignaud, Høghøj, Schärpf, Hinze & Lauer, Phys. Rev. B 54, 5860 (1996). Sample C was grown above the thermalization pressure and is much rougher.",
+        what="Layer thicknesses, σ_Si, σ_W and SiO2 caps are the paper's reflectivity fits (Table II and Sec. II; ρ_Si = 2.0, ρ_W = 16 g/cm³). B and E are four 15-bilayer stacks with different periods. Lateral correlation follows the paper's diffuse analysis: logarithmic self-correlation for A, B, D, E (h → 0, ξ 900–1600 Å) and self-affine h = 0.7, ξ ≈ 150 Å for C.",
+        eq=r"$$\langle h_i h_j\rangle(q_\parallel)\propto s(q_\parallel)\,e^{-\nu q_\parallel^{2}\lvert z_i-z_j\rvert},\qquad \xi_\perp=\frac{1}{\nu\,q_\parallel^{2}}$$",
+        inline=r"Edwards–Wilkinson growth smooths short wavelengths fastest, so roughness at large \(q_\parallel\) is replicated over a shorter depth \(\xi_\perp\). For C the paper finds \(\xi_\perp\propto q_\parallel^{-1.37}\) instead.",
+        scattering="Bragg sheets narrow at small q∥ and fade at large q∥ as ξ⊥ drops below the period. The rough, conformal sample C keeps sheets out to large q∥ but has a weak specular. The model's first Bragg peak gives 81, 82, 69, 82% for A, B, D, E against the paper's 84, 82, 70, 85%; C gives 62% against 40%, a fit the paper itself calls unsatisfactory.",
+        slider="Pick a sample; h and η_x jump to the paper's values. 'paper vertical correlation' uses the q-dependent ξ⊥ above; untick it to use the η_z slider. σ scale multiplies all σ.",
+        limits="Cu Kα, whereas the diffuse data used 1.354 Å. h = 0.1 stands in for the logarithmic correlation (BornAgain's spectrum vanishes at h = 0). B's ν is the mean of A, D and E (not evaluated in the paper). C's ξ⊥ is read off Fig. 6(b). Sample F, period fluctuations within a stack and the substrate's native oxide are not modelled.",
+    ),
     "sweep": Item(
         title="More about the diagnostic sweep",
         blurb="Locks the current left-hand surface and sweeps one measurement knob at a time. Scores fitted C(R) and (σ, ξ, h) against the true surface — never RMSE of a rebuilt z(x,y). Click Run sweep; sliders do not trigger it.",

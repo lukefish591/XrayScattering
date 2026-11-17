@@ -159,27 +159,39 @@ def stack_label(p: FeSiParams) -> str:
 
 
 def _build_explicit(p):
-    """Vacuum / explicit layer list / substrate (cofe_pt samples)."""
-    from . import cofe_pt
+    """Vacuum / explicit layer list / substrate (paper samples: cofe_pt, wsi_salditt).
 
+    p provides layers() (top-down dicts with name, d, delta, beta, sigma, color),
+    substrate_layer(), and crosscorr_nm(): None for a common depth eta_z, or
+    (depth nm, f0 1/nm, power) for a frequency-dependent cross-correlation.
+    """
     ba = _ba()
     A = ba.angstrom
     transient = ba.ErfTransient()
-    cross = ba.CommonDepthCrosscorrelation(p.eta_z * A)
+    spec = p.crosscorr_nm()
+    if spec is None:
+        cross = ba.CommonDepthCrosscorrelation(p.eta_z * A)
+    else:
+        cross = ba.SpatialFrequencyCrosscorrelation(*spec)
 
     def rough(sigma):
         return ba.Roughness(
             ba.SelfAffineFractalModel(sigma * A, p.hurst, p.eta_x * A, 0.5), transient, cross
         )
 
+    mats = {}
+
     def mat(l):
-        return ba.RefractiveMaterial(l["name"], l["color"], l["delta"], l["beta"])
+        key = (l["name"], l["delta"], l["beta"])
+        if key not in mats:
+            mats[key] = ba.RefractiveMaterial(l["name"], l["color"], l["delta"], l["beta"])
+        return mats[key]
 
     s = ba.Sample()
     s.addLayer(ba.Layer(ba.Vacuum()))
-    for l in cofe_pt.layers_top_down(p):
+    for l in p.layers():
         s.addLayer(ba.Layer(mat(l), l["d"] * A, rough(l["sigma"])))
-    sub = cofe_pt.substrate(p)
+    sub = p.substrate_layer()
     s.addLayer(ba.Layer(mat(sub), rough(sub["sigma"])))
     return s
 

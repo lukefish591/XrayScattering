@@ -55,7 +55,7 @@ except ImportError:  # panel serve app/main.py
         section,
     )
 from xray_scattering.sim import bornagain_fesi as ba_fesi
-from xray_scattering.sim import cofe_pt
+from xray_scattering.sim import cofe_pt, wsi_salditt
 from xray_scattering.sim.analysis import analyse, fit_surface
 from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
 from xray_scattering.sim.gisaxs import dwba_validity
@@ -362,8 +362,15 @@ def _bornagain_tab(explain):
         ), None
 
     d = ba_fesi.FeSiParams()
-    MULTI, TRI = "Mo/Si growth model", "CoFe/Pt/CoFe/Al (Rianto 2026)"
-    sample = pn.widgets.Select(name="sample", options=[MULTI, TRI], value=MULTI)
+    MULTI, TRI, WSI = "Mo/Si growth model", "CoFe/Pt/CoFe/Al (Rianto 2026)", "W/Si (Salditt 1996)"
+    sample = pn.widgets.Select(name="sample", options=[MULTI, TRI, WSI], value=MULTI)
+    wsi_sample = pn.widgets.Select(
+        name="W/Si sample",
+        options={f"{k}: {wsi_salditt.DEPOSITION[k]}": k for k in wsi_salditt.SAMPLES},
+        value="A",
+    )
+    paper_cc = pn.widgets.Checkbox(name="paper vertical correlation (ignores η_z)", value=True)
+    wsi_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
     pt = pn.widgets.Select(name="Pt spacer (nm)", options=list(cofe_pt.PT_THICKNESSES), value="2.1")
     sig_scale = pn.widgets.FloatSlider(
         name="σ scale (× fitted widths)", start=0.25, end=3.0, step=0.05, value=1.0
@@ -378,7 +385,8 @@ def _bornagain_tab(explain):
     sig_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.1, end=1.0, step=0.05, value=d.hurst)
     eta_x = pn.widgets.DiscreteSlider(
-        name="η_x in-plane (Å)", options=[100, 200, 300, 500, 800, 980, 1000, 2000, 3000, 10000], value=1000
+        name="η_x in-plane (Å)", options=[100, 150, 200, 300, 500, 800, 900, 980, 1000, 1500, 1600, 2000, 3000, 10000],
+        value=1000,
     )
     eta_z = pn.widgets.DiscreteSlider(
         name="η_z out-of-plane (Å)", options=[10, 30, 100, 300, 1000, 10000, 100000], value=100000
@@ -420,7 +428,19 @@ def _bornagain_tab(explain):
     def is_tri():
         return sample.value == TRI
 
+    def is_wsi():
+        return sample.value == WSI
+
     def params():
+        if is_wsi():
+            return wsi_salditt.WSiParams(
+                sample=wsi_sample.value,
+                sigma_scale=float(sig_scale.value),
+                hurst=float(h.value),
+                eta_x=float(eta_x.value),
+                eta_z=float(eta_z.value),
+                paper_crosscorr=bool(paper_cc.value),
+            )
         if is_tri():
             return cofe_pt.CoFePtParams(
                 pt=pt.value,
@@ -457,7 +477,9 @@ def _bornagain_tab(explain):
         ax.set_xlabel(r"$q_z$ (Å$^{-1}$)")
         ax.set_ylabel("R")
         ax.set_ylim(1e-12, 2)
-        if is_tri():
+        if is_wsi():
+            title = f"Specular, Cu Kα, sample {p.sample}: {wsi_salditt.stack_label(p)}"
+        elif is_tri():
             title = f"Specular, Cu Kα, {cofe_pt.stack_label(p)} (substrate → surface)"
         else:
             title = f"Specular, {p.n_bilayers} x ({ba_fesi.stack_label(p)})"
@@ -521,6 +543,21 @@ def _bornagain_tab(explain):
 
     def show_sigmas():
         p = params()
+        if is_wsi():
+            v = wsi_salditt.PAPER_VALUES[p.sample]
+            cap = v["cap"]
+            if p.paper_crosscorr:
+                vc = ", ".join(f"{wsi_salditt.xi_perp(p, q):.0f} Å at {q:g}" for q in (0.01, 0.04, 0.1))
+                cc = f"Vertical correlation ξ⊥(q∥ Å⁻¹): {vc}."
+            else:
+                cc = f"Vertical correlation: η_z = {p.eta_z:g} Å at every q∥."
+            wsi_info.object = (
+                f"**{wsi_salditt.stack_label(p)}**, period {p.period:.1f} Å  \n"
+                f"σ_Si {v['sig_si'] * p.sigma_scale:.1f} Å, σ_W {v['sig_w'] * p.sigma_scale:.1f} Å"
+                + (f", SiO2 cap σ {cap[2] * p.sigma_scale:.1f} Å" if cap else "")
+                + f"  \nPaper: h {v['hurst']}, ξ {v['xi']} Å. {cc}"
+            )
+            return
         if is_tri():
             ls = cofe_pt.layers_top_down(p)[::-1]
             sub_ = cofe_pt.substrate(p)
@@ -565,7 +602,7 @@ def _bornagain_tab(explain):
     r3d_debounced = _debounced(refresh_3d)
     off_debounced = _debounced(lambda: live.value and refresh_offspec())
     for widget in (sigma, h, eta_x, eta_z, nb, metal, d_metal, d_si, d_mix1, d_mix2, beta, sig_g,
-                   sample, pt, sig_scale):
+                   sample, pt, sig_scale, wsi_sample, paper_cc):
         widget.param.watch(lambda *a, **k: show_sigmas(), "value")
         widget.param.watch(lambda *a, **k: spec_debounced(), "value")
         widget.param.watch(lambda *a, **k: off_debounced(), "value")
@@ -591,13 +628,25 @@ def _bornagain_tab(explain):
         section("Stack", metal, nb, d_metal, d_si, d_mix1, d_mix2),
         sigma, preset, reset,
     ]
-    tri_section = section("Paper sample", pt, sig_scale, tri_info)
+    tri_section = section("Paper sample", pt, tri_info)
+    wsi_section = section("Paper sample", wsi_sample, paper_cc, wsi_info)
+    scale_row = pn.Column(sig_scale, sizing_mode="stretch_width", margin=0)
+
+    def apply_wsi_paper(*_):
+        if is_wsi():
+            v = wsi_salditt.PAPER_VALUES[wsi_sample.value]
+            h.value, eta_x.value = v["hurst"], v["xi"]
 
     def on_sample(*_):
-        tri = is_tri()
+        tri, wsi = is_tri(), is_wsi()
         tri_section.visible = tri
+        wsi_section.visible = wsi
+        scale_row.visible = tri or wsi
         for w in multi_only:
-            w.visible = not tri
+            w.visible = not (tri or wsi)
+        apply_wsi_paper()
+
+    wsi_sample.param.watch(apply_wsi_paper, "value")
 
     sample.param.watch(on_sample, "value")
     on_sample()
@@ -605,6 +654,8 @@ def _bornagain_tab(explain):
     controls = pn.Column(
         section("Sample", sample),
         tri_section,
+        wsi_section,
+        scale_row,
         multi_only[0],
         section("Roughness", sigma, h, eta_x, eta_z),
         multi_only[1],
@@ -620,13 +671,14 @@ def _bornagain_tab(explain):
             status,
             description=(
                 "Full DWBA with per-interface roughness and out-of-plane correlation. "
-                "Pick the Mo/Si growth model or the CoFe/Pt/CoFe/Al sample of Rianto et al. "
-                "(2026) in the sidebar, where all parameters are."
+                "Pick the Mo/Si growth model, the CoFe/Pt/CoFe/Al sample of Rianto et al. (2026) "
+                "or the W/Si multilayers of Salditt et al. (1996) in the sidebar, where all "
+                "parameters are."
             ),
             flex="1 1 100%",
         ),
         card("Real space (drag to rotate, scroll to zoom)", render3d, flex="1 1 100%"),
-        card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), explain("cofe_pt"), flex="1 1 100%"),
+        card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), explain("cofe_pt"), explain("wsi"), flex="1 1 100%"),
         card("Specular reflectivity", spec_plot, flex="1 1 100%"),
         sizing_mode="stretch_width",
         margin=0,

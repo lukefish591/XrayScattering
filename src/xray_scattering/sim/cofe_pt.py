@@ -102,6 +102,15 @@ class CoFePtParams:
     def measured(self) -> bool:
         return self.pt in _FITS
 
+    def layers(self) -> list[dict]:
+        return layers_top_down(self)
+
+    def substrate_layer(self) -> dict:
+        return substrate(self)
+
+    def crosscorr_nm(self):
+        return None  # frequency-independent: CommonDepthCrosscorrelation(eta_z)
+
 
 def optical(comp: str, rho_e_fit: float) -> tuple[float, float]:
     """Cu K-alpha (delta, beta) for a layer: bulk values scaled by density."""
