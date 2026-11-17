@@ -33,12 +33,28 @@ def test_sigma_at_reference_thickness():
 def test_sputtered_stack_rougher_and_less_conformal_than_mbe():
     base = fesi.FeSiParams()
     m = fesi.GROWTH_METHODS
-    keys = {"sigma", "beta", "sigma_growth", "hurst", "eta_x", "eta_z"}
+    keys = {"sigma", "beta", "sigma_growth", "hurst", "eta_x", "eta_z", "metal", "n_bilayers",
+            "d_metal", "d_si", "d_mix_m_on_si", "d_mix_si_on_m"}
     assert set(m["MBE"]) == keys == set(m["sputtering"])
     mbe = replace(base, **m["MBE"])
     sput = replace(base, **m["sputtering"])
     assert fesi.interface_sigmas(sput)[0] > fesi.interface_sigmas(mbe)[0]
     assert sput.eta_z < mbe.eta_z
+    # measured Jergel periods and stack-rms roughness
+    assert mbe.period == pytest.approx(87.3)
+    assert sput.period == pytest.approx(101.9)
+    rms = lambda p: np.sqrt(np.mean(np.square(fesi.interface_sigmas(p))))
+    assert rms(mbe) == pytest.approx(4.5, abs=0.02)
+    assert rms(sput) == pytest.approx(5.0, abs=0.02)
+
+
+def test_mo_stack_has_silicide_interlayers_fe_does_not():
+    p = fesi.FeSiParams(metal="Mo", n_bilayers=2, d_mix_m_on_si=5.0, d_mix_si_on_m=3.0)
+    names = [n for n, _ in fesi.layers_top_down(p)]
+    assert names == ["Mo5Si3", "Mo", "Mo5Si3", "Si"] * 2
+    assert len(fesi.interface_sigmas(p)) == len(names) + 1
+    fe = replace(p, metal="Fe")
+    assert [n for n, _ in fesi.layers_top_down(fe)] == ["Fe", "Si"] * 2
 
 
 def test_bornagain_tab_swaps_sidebar_controls():

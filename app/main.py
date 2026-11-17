@@ -343,7 +343,7 @@ def _ba_offspec_cached(p, n):
 
 
 def _bornagain_tab(explain):
-    """Fe/Si multilayer in BornAgain: live specular, off-specular map on demand.
+    """Metal/Si (Mo or Fe) multilayer in BornAgain: live specular, off-specular map on demand.
 
     Returns (body, sidebar controls); controls is None when BornAgain is missing.
     """
@@ -354,7 +354,7 @@ def _bornagain_tab(explain):
             "source build, then `pip install` the wheel into this venv."
         )
         return pn.Column(
-            card("BornAgain Fe/Si", pn.pane.Markdown(note), flex="1 1 100%"),
+            card("BornAgain multilayer", pn.pane.Markdown(note), flex="1 1 100%"),
             sizing_mode="stretch_width",
             margin=0,
             name="bornagain",
@@ -370,20 +370,28 @@ def _bornagain_tab(explain):
     sig_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.1, end=1.0, step=0.05, value=d.hurst)
     eta_x = pn.widgets.DiscreteSlider(
-        name="η_x in-plane (Å)", options=[100, 200, 300, 500, 1000, 2000, 3000, 10000], value=1000
+        name="η_x in-plane (Å)", options=[100, 200, 300, 500, 800, 980, 1000, 2000, 3000, 10000], value=1000
     )
     eta_z = pn.widgets.DiscreteSlider(
         name="η_z out-of-plane (Å)", options=[10, 30, 100, 300, 1000, 10000, 100000], value=100000
     )
-    nb = pn.widgets.IntSlider(name="bilayers", start=2, end=20, step=1, value=d.n_bilayers)
-    d_fe = pn.widgets.FloatSlider(name="Fe thickness (Å)", start=10.0, end=100.0, step=1.0, value=d.d_fe)
-    d_si = pn.widgets.FloatSlider(name="Si thickness (Å)", start=10.0, end=100.0, step=1.0, value=d.d_si)
+    metal = pn.widgets.Select(name="metal", options=["Mo", "Fe"], value=d.metal)
+    nb = pn.widgets.IntSlider(name="periods", start=2, end=50, step=1, value=d.n_bilayers)
+    d_metal = pn.widgets.FloatSlider(name="Mo thickness (Å)", start=5.0, end=100.0, step=0.1, value=d.d_metal)
+    d_si = pn.widgets.FloatSlider(name="Si thickness (Å)", start=5.0, end=100.0, step=0.1, value=d.d_si)
+    d_mix1 = pn.widgets.FloatSlider(
+        name="Mo5Si3, Mo on Si (Å)", start=0.0, end=30.0, step=0.1, value=d.d_mix_m_on_si
+    )
+    d_mix2 = pn.widgets.FloatSlider(
+        name="Mo5Si3, Si on Mo (Å)", start=0.0, end=30.0, step=0.1, value=d.d_mix_si_on_m
+    )
     res = pn.widgets.Select(name="off-spec grid", options=[30, 50, 80], value=30)
     live = pn.widgets.Checkbox(name="update off-specular live", value=True)
     run = pn.widgets.Button(name="Run off-specular", button_type="primary")
     presets = {
         "default (conformal)": dict(
-            sigma=5.0, h=0.5, eta_x=1000, eta_z=100000, nb=10, d_fe=40.0, d_si=60.0, beta=0.25, sig_g=0.0
+            sigma=5.0, h=0.5, eta_x=1000, eta_z=100000, nb=10, metal="Mo", d_metal=40.0,
+            d_si=60.0, d_mix1=0.0, d_mix2=0.0, beta=0.25, sig_g=0.0
         ),
         "uncorrelated": dict(eta_z=10),
         "partially correlated": dict(eta_z=300),
@@ -408,7 +416,10 @@ def _bornagain_tab(explain):
             eta_x=float(eta_x.value),
             eta_z=float(eta_z.value),
             n_bilayers=int(nb.value),
-            d_fe=float(d_fe.value),
+            d_metal=float(d_metal.value),
+            metal=metal.value,
+            d_mix_m_on_si=float(d_mix1.value),
+            d_mix_si_on_m=float(d_mix2.value),
             d_si=float(d_si.value),
             beta=float(beta.value),
             sigma_growth=float(sig_g.value),
@@ -427,7 +438,7 @@ def _bornagain_tab(explain):
         ax.set_xlabel(r"$q_z$ (Å$^{-1}$)")
         ax.set_ylabel("R")
         ax.set_ylim(1e-12, 2)
-        ax.set_title(f"Specular, {p.n_bilayers} x (Fe {p.d_fe:g} Å / Si {p.d_si:g} Å)", fontsize=9)
+        ax.set_title(f"Specular, {p.n_bilayers} x ({ba_fesi.stack_label(p)})", fontsize=9)
         fig.tight_layout()
         spec_plot.object = fig
 
@@ -460,7 +471,8 @@ def _bornagain_tab(explain):
             status.object = f"3D view unavailable: {exc}"
 
     knobs = (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z), ("nb", nb),
-             ("d_fe", d_fe), ("d_si", d_si), ("beta", beta), ("sig_g", sig_g))
+             ("metal", metal), ("d_metal", d_metal), ("d_si", d_si), ("d_mix1", d_mix1),
+             ("d_mix2", d_mix2), ("beta", beta), ("sig_g", sig_g))
 
     def apply_growth(*_):
         if growth.value == "uniform":
@@ -468,8 +480,16 @@ def _bornagain_tab(explain):
             return
         g = ba_fesi.GROWTH_METHODS[growth.value]
         for name, w in (("sigma", sigma), ("beta", beta), ("sigma_growth", sig_g),
-                        ("hurst", h), ("eta_x", eta_x), ("eta_z", eta_z)):
+                        ("hurst", h), ("eta_x", eta_x), ("eta_z", eta_z), ("metal", metal),
+                        ("n_bilayers", nb), ("d_metal", d_metal), ("d_si", d_si),
+                        ("d_mix_m_on_si", d_mix1), ("d_mix_si_on_m", d_mix2)):
             w.value = g[name]
+
+    def on_metal(*_):
+        m = metal.value
+        d_metal.name = f"{m} thickness (Å)"
+        has_mix = m in ba_fesi.INTERLAYER
+        d_mix1.visible = d_mix2.visible = has_mix
 
     def show_sigmas():
         s = ba_fesi.interface_sigmas(params())
@@ -498,7 +518,7 @@ def _bornagain_tab(explain):
     spec_debounced = _debounced(refresh_specular)
     r3d_debounced = _debounced(refresh_3d)
     off_debounced = _debounced(lambda: live.value and refresh_offspec())
-    for widget in (sigma, h, eta_x, eta_z, nb, d_fe, d_si, beta, sig_g):
+    for widget in (sigma, h, eta_x, eta_z, nb, metal, d_metal, d_si, d_mix1, d_mix2, beta, sig_g):
         widget.param.watch(lambda *a, **k: show_sigmas(), "value")
         widget.param.watch(lambda *a, **k: spec_debounced(), "value")
         widget.param.watch(lambda *a, **k: off_debounced(), "value")
@@ -507,6 +527,7 @@ def _bornagain_tab(explain):
         widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
     preset.param.watch(apply_preset, "value")
     growth.param.watch(apply_growth, "value")
+    metal.param.watch(on_metal, "value")
     reset.on_click(reset_all)
     view3d.on_click(open_window)
     res.param.watch(lambda *a, **k: off_debounced(), "value")
@@ -521,7 +542,7 @@ def _bornagain_tab(explain):
     controls = pn.Column(
         section("Growth", growth, beta, sig_g, sig_info),
         section("Roughness", sigma, h, eta_x, eta_z),
-        section("Stack", nb, d_fe, d_si),
+        section("Stack", metal, nb, d_metal, d_si, d_mix1, d_mix2),
         section("Presets and 3D", preset, reset, size_nm, zexag, view3d),
         section("Off-specular", res, live, run),
         sizing_mode="stretch_width",
@@ -530,7 +551,7 @@ def _bornagain_tab(explain):
     )
     body = pn.Column(
         card(
-            "BornAgain Fe/Si multilayer",
+            "BornAgain metal/Si multilayer",
             status,
             description=(
                 "Full DWBA with per-interface roughness and out-of-plane correlation. "
@@ -1074,7 +1095,7 @@ def make_app():
         ("Live view", live_view),
         ("Diagnostic sweep", card("Diagnostic sweep", diag_body, flex="1 1 100%")),
         ("1D surface", one_d_body),
-        ("BornAgain Fe/Si", ba_body),
+        ("BornAgain multilayer", ba_body),
         sizing_mode="stretch_width",
         dynamic=False,
     )

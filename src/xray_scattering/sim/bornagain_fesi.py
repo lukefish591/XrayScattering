@@ -1,11 +1,16 @@
-"""BornAgain Fe/Si multilayer: specular and off-specular (optional dependency).
+"""BornAgain metal/Si multilayer: specular and off-specular (optional dependency).
 
 BornAgain 25 is native code with no macOS wheels on PyPI, so it is imported
 lazily and every public function raises BornAgainUnavailable if it is missing.
 Call available() first. See explorations/README.md section 7 for the build.
 
-ILLUSTRATIVE layer values (approximate Cu K-alpha delta/beta for Fe and Si,
-made-up thicknesses). Not a real sample.
+The metal is Mo (default) or Fe. Mo/Si is the system the growth-method
+presets were taken from (Jergel, Holy et al.: evaporated vs sputtered Mo/Si,
+with Mo5Si3 interlayers). Fe/Si is the earlier placeholder stack.
+
+Optical constants are for Cu K-alpha (8.05 keV): delta from f1 ~ Z + f' and
+bulk density, beta from NIST XCOM mu/rho at 8 keV. The same recipe gives the
+Fe and Si values to within 3% of the CXRO tables. Not a measured sample.
 """
 
 from __future__ import annotations
@@ -18,6 +23,10 @@ import numpy as np
 WAVELENGTH = 1.54  # Å (Cu K-alpha); fixed so the delta/beta below stay valid
 FE = {"delta": 2.2e-5, "beta": 3.0e-6, "color": (0.90, 0.10, 0.05)}
 SI = {"delta": 7.6e-6, "beta": 1.8e-7, "color": (0.05, 0.30, 0.95)}
+MO = {"delta": 2.85e-5, "beta": 1.92e-6, "color": (0.55, 0.55, 0.60)}  # 10.22 g/cm3
+MO5SI3 = {"delta": 2.34e-5, "beta": 1.40e-6, "color": (0.85, 0.65, 0.15)}  # 8.19 g/cm3
+MATERIALS = {"Fe": FE, "Si": SI, "Mo": MO, "Mo5Si3": MO5SI3}
+INTERLAYER = {"Mo": "Mo5Si3"}  # silicide formed at the metal/Si interfaces; none modelled for Fe
 
 
 class BornAgainUnavailable(RuntimeError):
@@ -54,14 +63,37 @@ class FeSiParams:
     eta_x: float = 1000.0  # in-plane correlation length, Å
     eta_z: float = 1e5  # out-of-plane cross-correlation length, Å (huge = conformal)
     n_bilayers: int = 10
-    d_fe: float = 40.0  # Å
+    d_metal: float = 40.0  # Å
     d_si: float = 60.0  # Å
     beta: float = 0.25  # growth exponent: roughness grows as t**beta with deposited thickness t
     sigma_growth: float = 0.0  # Å of roughness added after T_REF of growth; 0 = uniform sigma
+    metal: str = "Mo"  # "Mo" or "Fe"
+    d_mix_m_on_si: float = 0.0  # Å of silicide where metal was deposited on Si (Mo only)
+    d_mix_si_on_m: float = 0.0  # Å of silicide where Si was deposited on metal (Mo only)
 
     @property
     def period(self) -> float:
-        return self.d_fe + self.d_si
+        return sum(d for _, d in period_layers(self))
+
+
+def period_layers(p: FeSiParams) -> list[tuple[str, float]]:
+    """One period, bottom-up in growth order: Si, [silicide], metal, [silicide].
+
+    Interlayers are dropped when their thickness is 0 or the metal has no silicide.
+    """
+    mix = INTERLAYER.get(p.metal)
+    out = [("Si", p.d_si)]
+    if mix and p.d_mix_m_on_si > 0:
+        out.append((mix, p.d_mix_m_on_si))
+    out.append((p.metal, p.d_metal))
+    if mix and p.d_mix_si_on_m > 0:
+        out.append((mix, p.d_mix_si_on_m))
+    return out
+
+
+def layers_top_down(p: FeSiParams) -> list[tuple[str, float]]:
+    """All finite layers from the top of the stack down to the substrate."""
+    return list(reversed(period_layers(p))) * int(p.n_bilayers)
 
 
 def sigma_at(p: FeSiParams, t: float) -> float:
@@ -78,34 +110,42 @@ def sigma_at(p: FeSiParams, t: float) -> float:
 def interface_sigmas(p: FeSiParams) -> list[float]:
     """Roughness of each interface, top of stack first, substrate surface last.
 
-    Order matches build_sample: [Fe top of bilayer 1, Si top of bilayer 1, ...,
-    Si top of bilayer n, substrate]. The substrate is at t=0.
+    One entry per layer of layers_top_down (its top interface) plus the
+    substrate, which sits at t=0.
     """
-    tops = []
-    t = 0.0
-    for _ in range(int(p.n_bilayers)):  # bottom-up: Si then Fe in each bilayer
-        t += p.d_si
-        tops.append(t)
-        t += p.d_fe
-        tops.append(t)
-    return [sigma_at(p, t) for t in reversed(tops)] + [sigma_at(p, 0.0)]
+    ds = [d for _, d in layers_top_down(p)]
+    tops = np.cumsum(ds[::-1])[::-1]  # thickness grown below each layer's top
+    return [sigma_at(p, float(t)) for t in tops] + [sigma_at(p, 0.0)]
 
 
-# Growth-method starting points (all values in Å). They set the sliders; the
-# physics is the same scaling rule above with different exponents and replication.
-#   beta, hurst: continuum growth universality classes in 2+1 D, Barabasi & Stanley,
-#     "Fractal Concepts in Surface Growth" (CUP 1995). MBE: conserved surface
-#     diffusion (Lai-Das Sarma / Villain), beta = 1/5, alpha = 2/3. Sputtering:
-#     non-conserved growth with lateral (oblique, energetic) arrival, KPZ class,
+# Growth-method presets: the two Mo/Si samples of Jergel, Holy et al.
+# ("Comparison of interface quality in evaporated and sputtered Mo/Si
+# multilayers for X-UV optics", ECM-18 abstract). Thermal UHV e-beam
+# evaporation stands in for MBE (both deliver low-energy thermal atoms).
+#   Stack (measured): evaporated Mo 19.4 / Si 38.8 / Mo5Si3 19.4 (Mo on Si) and
+#     9.7 (Si on Mo), period 87.3 Å; sputtered Mo 48.9 / Si 28.0 / Mo5Si3 18.0
+#     and 7.0, period 101.9 Å; 50 periods each, Cu K-alpha.
+#   eta_x (measured): lateral xi 80 nm evaporated, 98 nm sputtered.
+#   sigma (measured): 4.5 Å evaporated, 5.0 Å sputtered, one value for the whole
+#     stack. Here sigma_growth is fitted so the rms over all
+#     201 interfaces matches it (substrate sigma 3 Å assumed).
+#   eta_z: they report much poorer vertical replication for sputtering. Their
+#     replication parameter does not map one-to-one onto BornAgain's eta_z, so
+#     1e5 Å (conformal) vs 300 Å (partial) is a qualitative choice.
+#   beta, hurst: not measured there. Continuum growth classes in 2+1 D,
+#     Barabasi & Stanley, "Fractal Concepts in Surface Growth" (CUP 1995): MBE,
+#     conserved surface diffusion, beta = 1/5, alpha = 2/3; sputtering, KPZ,
 #     beta ~ 0.24, alpha ~ 0.39.
-#   eta_z, eta_x, sigma scale: Jergel, Holy et al., evaporated vs sputtered Mo/Si
-#     multilayers (ECM-18 abstract): sigma 4.5 vs 5.0 Å, lateral xi 80 vs 98 nm,
-#     and much poorer vertical replication for sputtering (ballistic adatoms).
-#     Thermal evaporation stands in for MBE (both low-energy thermal arrival).
-#   sigma_growth and the sputtered eta_z are chosen to match those trends, not fitted.
+#   Not modelled: the sputtered sample's float-glass substrate (Si here).
 GROWTH_METHODS: dict[str, dict[str, float]] = {
-    "MBE": dict(sigma=3.0, beta=0.20, sigma_growth=1.5, hurst=0.65, eta_x=800, eta_z=100000),
-    "sputtering": dict(sigma=3.0, beta=0.24, sigma_growth=3.0, hurst=0.40, eta_x=1000, eta_z=300),
+    "MBE": dict(
+        metal="Mo", n_bilayers=50, d_metal=19.4, d_si=38.8, d_mix_m_on_si=19.4, d_mix_si_on_m=9.7,
+        sigma=3.0, beta=0.20, sigma_growth=1.86, hurst=0.65, eta_x=800, eta_z=100000,
+    ),
+    "sputtering": dict(
+        metal="Mo", n_bilayers=50, d_metal=48.9, d_si=28.0, d_mix_m_on_si=18.0, d_mix_si_on_m=7.0,
+        sigma=3.0, beta=0.24, sigma_growth=1.89, hurst=0.40, eta_x=980, eta_z=300,
+    ),
 }
 
 
@@ -114,8 +154,12 @@ def bragg_alpha(p: FeSiParams, order: int = 1) -> float:
     return float(np.degrees(np.arcsin(order * WAVELENGTH / (2 * p.period))))
 
 
+def stack_label(p: FeSiParams) -> str:
+    return " / ".join(f"{n} {d:g} Å" for n, d in reversed(period_layers(p)))
+
+
 def build_sample(p: FeSiParams):
-    """Vacuum / [Fe, Si] x n / Si substrate. A layer's roughness is its top interface."""
+    """Vacuum / [period] x n / Si substrate. A layer's roughness is its top interface."""
     ba = _ba()
     A = ba.angstrom
     transient = ba.ErfTransient()
@@ -128,15 +172,14 @@ def build_sample(p: FeSiParams):
             ba.SelfAffineFractalModel(next(sig) * A, p.hurst, p.eta_x * A, 0.5), transient, cross
         )
 
-    def mat(name, d):
-        return ba.RefractiveMaterial(name, d["color"], d["delta"], d["beta"])
-
+    mats = {
+        n: ba.RefractiveMaterial(n, d["color"], d["delta"], d["beta"]) for n, d in MATERIALS.items()
+    }
     s = ba.Sample()
     s.addLayer(ba.Layer(ba.Vacuum()))
-    for _ in range(int(p.n_bilayers)):
-        s.addLayer(ba.Layer(mat("Fe", FE), p.d_fe * A, rough()))
-        s.addLayer(ba.Layer(mat("Si", SI), p.d_si * A, rough()))
-    s.addLayer(ba.Layer(mat("Si", SI), rough()))  # substrate
+    for name, d in layers_top_down(p):
+        s.addLayer(ba.Layer(mats[name], d * A, rough()))
+    s.addLayer(ba.Layer(mats["Si"], rough()))  # substrate
     return s
 
 

@@ -462,14 +462,14 @@ ITEMS: dict[str, Item] = {
         limits="The phase of z is not recovered, only C. One q_z value is used for the inversion.",
     ),
     "bornagain": Item(
-        title="More about the BornAgain Fe/Si model",
-        blurb="A real DWBA engine (BornAgain 25) on a 10-bilayer Fe/Si stack with rough interfaces. Sheets of intensity at fixed q_z appear only when roughness is correlated from layer to layer.",
+        title="More about the BornAgain multilayer model",
+        blurb="A real DWBA engine (BornAgain 25) on a Mo/Si (or Fe/Si) multilayer with rough interfaces. Sheets of intensity at fixed q_z appear only when roughness is correlated from layer to layer.",
         what="Each interface has rms roughness σ, Hurst exponent h and in-plane correlation length η_x. Interfaces are tied together by an out-of-plane correlation length η_z: large η_z means every interface repeats the one below (conformal), small η_z means they are independent.",
         eq=r"$$C_{jk}(R)=\sigma^{2}\,e^{-\lvert z_j-z_k\rvert/\eta_z}\,e^{-(R/\eta_x)^{2h}}$$",
         inline=r"Conformal roughness puts diffuse intensity on Bragg sheets \(q_z=2\pi m/\Lambda\). The first sheet sits near \(\alpha=\arcsin(\lambda/2\Lambda)\), ignoring refraction.",
         scattering="Specular reflectivity is Parratt-like with a Névot–Croce roughness factor per interface. Off-specular intensity is the DWBA diffuse term summed over interfaces with the cross-correlation above, integrated over a ±1° out-of-plane detector window.",
         slider="η_z is the main knob: conformal gives sharp sheets, uncorrelated gives a smooth haze. Raising η_x narrows the sheets along q_x. Raising σ lowers the specular peaks and raises diffuse relative to specular.",
-        limits="Layer values are placeholders: approximate Cu Kα δ and β for Fe and Si, made-up thicknesses, λ fixed at 1.54 Å. Not Artur's sample and not the neutron, magnetic model of the Fe/Si paper. Needs the optional BornAgain install; absent in the WebAssembly build.",
+        limits="Cu Kα δ and β for Mo, Mo5Si3, Fe and Si come from f1 ≈ Z + f′ and NIST μ/ρ at bulk density, with λ fixed at 1.54 Å. The growth presets use the measured Mo/Si stacks of Jergel, Holý et al.; other thicknesses are placeholders. Not Artur's sample and not the neutron, magnetic model of the Fe/Si paper. Needs the optional BornAgain install; absent in the WebAssembly build.",
     ),
     "growth": Item(
         title="More about growth methods (sputtering vs MBE)",
@@ -478,8 +478,8 @@ ITEMS: dict[str, Item] = {
         eq=r"$$\sigma(t)^{2}=\sigma_{\mathrm{sub}}^{2}+\Big[\sigma_{g}\,(t/t_{\mathrm{ref}})^{\beta}\Big]^{2},\qquad t_{\mathrm{ref}}=100\,\text{Å}$$",
         inline=r"Hurst h is the roughness exponent \(\alpha\). In the Family–Vicsek regime, before saturation, \(\sigma\propto t^{\beta}\) and the lateral length grows as \(\xi\propto t^{1/z}\) with \(z=\alpha/\beta\).",
         scattering="Rougher top interfaces damp the high-q_z Bragg peaks and Kiessig fringes in the specular curve. Short η_z (sputtering) spreads diffuse intensity off the Bragg sheets into a broad haze; conformal MBE stacks keep sharp sheets.",
-        slider="Choosing a method fills in σ, β, σ_g, h, η_x and η_z; adjust any of them afterwards. 'uniform' sets σ_g = 0, giving the old same-σ-everywhere stack. The line under the sliders shows σ at the substrate and at the top.",
-        limits="Exponents come from continuum growth classes (Barabási & Stanley, Fractal Concepts in Surface Growth, 1995), not Fe/Si measurements. σ, ξ and the replication trend follow Jergel, Holý et al., who compared evaporated and sputtered Mo/Si multilayers (ECM-18); evaporation stands in for MBE. σ_g and the sputtered η_z are chosen to match those trends, not fitted. Lateral η_x is held fixed through the stack, and there is no separate interdiffusion or silicide layer (for Fe/Si these widen interfaces beyond geometric roughness).",
+        slider="Choosing a method loads that sample: Mo/Si, 50 periods with the measured Mo, Si and Mo5Si3 thicknesses, plus σ, β, σ_g, h, η_x and η_z. Adjust any of them afterwards. 'uniform' sets σ_g = 0, giving the old same-σ-everywhere stack. The line under the sliders shows σ at the substrate and at the top.",
+        limits="Measured (Jergel, Holý et al., evaporated vs sputtered Mo/Si, ECM-18): layer and Mo5Si3 interlayer thicknesses, lateral ξ (80 vs 98 nm) and one σ per stack (4.5 vs 5.0 Å). σ_g is fitted so the rms σ over all interfaces matches that σ, assuming a 3 Å substrate. Evaporation stands in for MBE. Not measured there: β and h come from continuum growth classes (Barabási & Stanley, Fractal Concepts in Surface Growth, 1995), and η_z only follows their finding that sputtering replicates interfaces much worse. The sputtered sample's float-glass substrate is modelled as Si, and η_x is held fixed through the stack.",
     ),
     "sweep": Item(
         title="More about the diagnostic sweep",
