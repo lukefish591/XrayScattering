@@ -158,8 +158,39 @@ def stack_label(p: FeSiParams) -> str:
     return " / ".join(f"{n} {d:g} Å" for n, d in reversed(period_layers(p)))
 
 
-def build_sample(p: FeSiParams):
-    """Vacuum / [period] x n / Si substrate. A layer's roughness is its top interface."""
+def _build_explicit(p):
+    """Vacuum / explicit layer list / substrate (cofe_pt samples)."""
+    from . import cofe_pt
+
+    ba = _ba()
+    A = ba.angstrom
+    transient = ba.ErfTransient()
+    cross = ba.CommonDepthCrosscorrelation(p.eta_z * A)
+
+    def rough(sigma):
+        return ba.Roughness(
+            ba.SelfAffineFractalModel(sigma * A, p.hurst, p.eta_x * A, 0.5), transient, cross
+        )
+
+    def mat(l):
+        return ba.RefractiveMaterial(l["name"], l["color"], l["delta"], l["beta"])
+
+    s = ba.Sample()
+    s.addLayer(ba.Layer(ba.Vacuum()))
+    for l in cofe_pt.layers_top_down(p):
+        s.addLayer(ba.Layer(mat(l), l["d"] * A, rough(l["sigma"])))
+    sub = cofe_pt.substrate(p)
+    s.addLayer(ba.Layer(mat(sub), rough(sub["sigma"])))
+    return s
+
+
+def build_sample(p):
+    """Vacuum / [period] x n / Si substrate. A layer's roughness is its top interface.
+
+    p may also be a cofe_pt.CoFePtParams, built from its explicit layer list.
+    """
+    if not isinstance(p, FeSiParams):
+        return _build_explicit(p)
     ba = _ba()
     A = ba.angstrom
     transient = ba.ErfTransient()

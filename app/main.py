@@ -55,6 +55,7 @@ except ImportError:  # panel serve app/main.py
         section,
     )
 from xray_scattering.sim import bornagain_fesi as ba_fesi
+from xray_scattering.sim import cofe_pt
 from xray_scattering.sim.analysis import analyse, fit_surface
 from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
 from xray_scattering.sim.gisaxs import dwba_validity
@@ -361,6 +362,13 @@ def _bornagain_tab(explain):
         ), None
 
     d = ba_fesi.FeSiParams()
+    MULTI, TRI = "Mo/Si growth model", "CoFe/Pt/CoFe/Al (Rianto 2026)"
+    sample = pn.widgets.Select(name="sample", options=[MULTI, TRI], value=MULTI)
+    pt = pn.widgets.Select(name="Pt spacer (nm)", options=list(cofe_pt.PT_THICKNESSES), value="2.1")
+    sig_scale = pn.widgets.FloatSlider(
+        name="σ scale (× fitted widths)", start=0.25, end=3.0, step=0.05, value=1.0
+    )
+    tri_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
     sigma = pn.widgets.FloatSlider(name="σ substrate (Å)", start=0.5, end=12.0, step=0.25, value=d.sigma)
     growth = pn.widgets.Select(name="growth method", options=["uniform", *ba_fesi.GROWTH_METHODS], value="uniform")
     beta = pn.widgets.FloatSlider(name="growth exponent β", start=0.0, end=1.0, step=0.01, value=d.beta)
@@ -409,7 +417,18 @@ def _bornagain_tab(explain):
     off_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
     status = pn.pane.Markdown("", sizing_mode="stretch_width")
 
+    def is_tri():
+        return sample.value == TRI
+
     def params():
+        if is_tri():
+            return cofe_pt.CoFePtParams(
+                pt=pt.value,
+                sigma_scale=float(sig_scale.value),
+                hurst=float(h.value),
+                eta_x=float(eta_x.value),
+                eta_z=float(eta_z.value),
+            )
         return ba_fesi.FeSiParams(
             sigma=float(sigma.value),
             hurst=float(h.value),
@@ -438,7 +457,11 @@ def _bornagain_tab(explain):
         ax.set_xlabel(r"$q_z$ (Å$^{-1}$)")
         ax.set_ylabel("R")
         ax.set_ylim(1e-12, 2)
-        ax.set_title(f"Specular, {p.n_bilayers} x ({ba_fesi.stack_label(p)})", fontsize=9)
+        if is_tri():
+            title = f"Specular, Cu Kα, {cofe_pt.stack_label(p)} (substrate → surface)"
+        else:
+            title = f"Specular, {p.n_bilayers} x ({ba_fesi.stack_label(p)})"
+        ax.set_title(title, fontsize=8)
         fig.tight_layout()
         spec_plot.object = fig
 
@@ -449,19 +472,24 @@ def _bornagain_tab(explain):
         fig, ax = plt.subplots(figsize=(5.6, 4.2))
         im = ax.pcolormesh(ai, af, np.log10(np.maximum(I, 1e-14)), shading="auto", vmin=-10, vmax=-1)
         ax.plot([ai[0], ai[-1]], [ai[0], ai[-1]], "w--", lw=0.6)
-        b = ba_fesi.bragg_alpha(p)
-        ax.axhline(b, color="w", lw=0.5, ls=":")
-        ax.axvline(b, color="w", lw=0.5, ls=":")
+        if is_tri():
+            extra = "trilayer, no Bragg sheets"
+            ax.set_title("Off-specular, log10 I (dashed: specular)", fontsize=8)
+        else:
+            b = ba_fesi.bragg_alpha(p)
+            extra = f"Bragg α≈{b:.2f}°"
+            ax.axhline(b, color="w", lw=0.5, ls=":")
+            ax.axvline(b, color="w", lw=0.5, ls=":")
+            ax.set_title("Off-specular, log10 I (dashed: specular, dotted: 1st Bragg)", fontsize=8)
         ax.set_xlabel(r"$\alpha_i$ (deg)")
         ax.set_ylabel(r"$\alpha_f$ (deg)")
-        ax.set_title("Off-specular, log10 I (dashed: specular, dotted: 1st Bragg)", fontsize=8)
         ax.grid(False)
         fig.colorbar(im, ax=ax, fraction=0.046)
         fig.tight_layout()
         off_plot.object = fig
         status.object = (
             f"**Off-specular** {time.perf_counter() - t0:.1f}s · {res.value}x{res.value} · "
-            f"Bragg α≈{b:.2f}° · illustrative"
+            f"{extra} · illustrative"
         )
 
     def refresh_3d():
@@ -492,7 +520,25 @@ def _bornagain_tab(explain):
         d_mix1.visible = d_mix2.visible = has_mix
 
     def show_sigmas():
-        s = ba_fesi.interface_sigmas(params())
+        p = params()
+        if is_tri():
+            ls = cofe_pt.layers_top_down(p)[::-1]
+            sub_ = cofe_pt.substrate(p)
+            rows = [f"| substrate | | {sub_['sigma']:.1f} |"] + [
+                f"| {l['name']} | {l['d']:g} | {l['sigma']:.1f} |" for l in ls
+            ]
+            src = (
+                "Fitted to the authors' published SLD profile."
+                if p.measured
+                else "No reflectivity for 8.3 nm: mean of the other four samples, Pt 83 Å."
+            )
+            tri_info.object = (
+                "| layer (bottom up) | d (Å) | σ top (Å) |\n|---|---|---|\n"
+                + "\n".join(rows)
+                + f"\n\n{src} Hurst h, η_x and η_z are not published; set them below."
+            )
+            return
+        s = ba_fesi.interface_sigmas(p)
         sig_info.object = f"σ per interface: substrate {s[-1]:.1f} Å → top {s[0]:.1f} Å"
 
     def apply_preset(*_):
@@ -518,7 +564,8 @@ def _bornagain_tab(explain):
     spec_debounced = _debounced(refresh_specular)
     r3d_debounced = _debounced(refresh_3d)
     off_debounced = _debounced(lambda: live.value and refresh_offspec())
-    for widget in (sigma, h, eta_x, eta_z, nb, metal, d_metal, d_si, d_mix1, d_mix2, beta, sig_g):
+    for widget in (sigma, h, eta_x, eta_z, nb, metal, d_metal, d_si, d_mix1, d_mix2, beta, sig_g,
+                   sample, pt, sig_scale):
         widget.param.watch(lambda *a, **k: show_sigmas(), "value")
         widget.param.watch(lambda *a, **k: spec_debounced(), "value")
         widget.param.watch(lambda *a, **k: off_debounced(), "value")
@@ -539,10 +586,28 @@ def _bornagain_tab(explain):
     refresh_3d()
 
     # Lives in the app sidebar, shown in place of the surface controls on this tab.
-    controls = pn.Column(
+    multi_only = [
         section("Growth", growth, beta, sig_g, sig_info),
-        section("Roughness", sigma, h, eta_x, eta_z),
         section("Stack", metal, nb, d_metal, d_si, d_mix1, d_mix2),
+        sigma, preset, reset,
+    ]
+    tri_section = section("Paper sample", pt, sig_scale, tri_info)
+
+    def on_sample(*_):
+        tri = is_tri()
+        tri_section.visible = tri
+        for w in multi_only:
+            w.visible = not tri
+
+    sample.param.watch(on_sample, "value")
+    on_sample()
+
+    controls = pn.Column(
+        section("Sample", sample),
+        tri_section,
+        multi_only[0],
+        section("Roughness", sigma, h, eta_x, eta_z),
+        multi_only[1],
         section("Presets and 3D", preset, reset, size_nm, zexag, view3d),
         section("Off-specular", res, live, run),
         sizing_mode="stretch_width",
@@ -551,16 +616,17 @@ def _bornagain_tab(explain):
     )
     body = pn.Column(
         card(
-            "BornAgain metal/Si multilayer",
+            "BornAgain multilayer",
             status,
             description=(
                 "Full DWBA with per-interface roughness and out-of-plane correlation. "
-                "Placeholder layer values, not measured data. Parameters are in the sidebar."
+                "Pick the Mo/Si growth model or the CoFe/Pt/CoFe/Al sample of Rianto et al. "
+                "(2026) in the sidebar, where all parameters are."
             ),
             flex="1 1 100%",
         ),
         card("Real space (drag to rotate, scroll to zoom)", render3d, flex="1 1 100%"),
-        card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), flex="1 1 100%"),
+        card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), explain("cofe_pt"), flex="1 1 100%"),
         card("Specular reflectivity", spec_plot, flex="1 1 100%"),
         sizing_mode="stretch_width",
         margin=0,
