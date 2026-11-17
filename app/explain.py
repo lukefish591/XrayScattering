@@ -471,6 +471,16 @@ ITEMS: dict[str, Item] = {
         slider="η_z is the main knob: conformal gives sharp sheets, uncorrelated gives a smooth haze. Raising η_x narrows the sheets along q_x. Raising σ lowers the specular peaks and raises diffuse relative to specular.",
         limits="Layer values are placeholders: approximate Cu Kα δ and β for Fe and Si, made-up thicknesses, λ fixed at 1.54 Å. Not Artur's sample and not the neutron, magnetic model of the Fe/Si paper. Needs the optional BornAgain install; absent in the WebAssembly build.",
     ),
+    "growth": Item(
+        title="More about growth methods (sputtering vs MBE)",
+        blurb="Picks how the stack was grown. Roughness then builds up layer by layer: each interface is rougher than the one below by a power law in deposited thickness, and the method sets the exponent, the amplitude and how faithfully each interface copies the one beneath it.",
+        what="σ substrate is the starting roughness. A kinetic term σ_g (t/100 Å)^β grows with deposited thickness t and adds in quadrature. MBE: thermal atoms arrive gently and diffuse along the surface (conserved growth, β = 1/5, α = 2/3), with small σ_g and conformal interfaces. Sputtering: energetic, oblique atoms arrive ballistically (KPZ class, β ≈ 0.24, α ≈ 0.39), with larger σ_g and poorer replication, so η_z is short.",
+        eq=r"$$\sigma(t)^{2}=\sigma_{\mathrm{sub}}^{2}+\Big[\sigma_{g}\,(t/t_{\mathrm{ref}})^{\beta}\Big]^{2},\qquad t_{\mathrm{ref}}=100\,\text{Å}$$",
+        inline=r"Hurst h is the roughness exponent \(\alpha\). In the Family–Vicsek regime, before saturation, \(\sigma\propto t^{\beta}\) and the lateral length grows as \(\xi\propto t^{1/z}\) with \(z=\alpha/\beta\).",
+        scattering="Rougher top interfaces damp the high-q_z Bragg peaks and Kiessig fringes in the specular curve. Short η_z (sputtering) spreads diffuse intensity off the Bragg sheets into a broad haze; conformal MBE stacks keep sharp sheets.",
+        slider="Choosing a method fills in σ, β, σ_g, h, η_x and η_z; adjust any of them afterwards. 'uniform' sets σ_g = 0, giving the old same-σ-everywhere stack. The line under the sliders shows σ at the substrate and at the top.",
+        limits="Exponents come from continuum growth classes (Barabási & Stanley, Fractal Concepts in Surface Growth, 1995), not Fe/Si measurements. σ, ξ and the replication trend follow Jergel, Holý et al., who compared evaporated and sputtered Mo/Si multilayers (ECM-18); evaporation stands in for MBE. σ_g and the sputtered η_z are chosen to match those trends, not fitted. Lateral η_x is held fixed through the stack, and there is no separate interdiffusion or silicide layer (for Fe/Si these widen interfaces beyond geometric roughness).",
+    ),
     "sweep": Item(
         title="More about the diagnostic sweep",
         blurb="Locks the current left-hand surface and sweeps one measurement knob at a time. Scores fitted C(R) and (σ, ξ, h) against the true surface — never RMSE of a rebuilt z(x,y). Click Run sweep; sliders do not trigger it.",

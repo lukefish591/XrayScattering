@@ -44,19 +44,69 @@ def _ba():
     return ba
 
 
+T_REF = 100.0  # Å: thickness at which the growth term equals sigma_growth
+
+
 @dataclass(frozen=True)
 class FeSiParams:
-    sigma: float = 5.0  # rms roughness on every interface, Å
+    sigma: float = 5.0  # rms roughness of the substrate (and every interface if sigma_growth=0), Å
     hurst: float = 0.5
     eta_x: float = 1000.0  # in-plane correlation length, Å
     eta_z: float = 1e5  # out-of-plane cross-correlation length, Å (huge = conformal)
     n_bilayers: int = 10
     d_fe: float = 40.0  # Å
     d_si: float = 60.0  # Å
+    beta: float = 0.25  # growth exponent: roughness grows as t**beta with deposited thickness t
+    sigma_growth: float = 0.0  # Å of roughness added after T_REF of growth; 0 = uniform sigma
 
     @property
     def period(self) -> float:
         return self.d_fe + self.d_si
+
+
+def sigma_at(p: FeSiParams, t: float) -> float:
+    """rms roughness after depositing t Å on the substrate (dynamic scaling).
+
+    sigma(t)^2 = sigma_substrate^2 + (sigma_growth * (t / T_REF)**beta)^2: the
+    substrate roughness plus an independent kinetic term that grows as t**beta
+    (Family-Vicsek growth regime, before saturation).
+    """
+    kinetic = p.sigma_growth * (t / T_REF) ** p.beta if t > 0 else 0.0
+    return float(np.hypot(p.sigma, kinetic))
+
+
+def interface_sigmas(p: FeSiParams) -> list[float]:
+    """Roughness of each interface, top of stack first, substrate surface last.
+
+    Order matches build_sample: [Fe top of bilayer 1, Si top of bilayer 1, ...,
+    Si top of bilayer n, substrate]. The substrate is at t=0.
+    """
+    tops = []
+    t = 0.0
+    for _ in range(int(p.n_bilayers)):  # bottom-up: Si then Fe in each bilayer
+        t += p.d_si
+        tops.append(t)
+        t += p.d_fe
+        tops.append(t)
+    return [sigma_at(p, t) for t in reversed(tops)] + [sigma_at(p, 0.0)]
+
+
+# Growth-method starting points (all values in Å). They set the sliders; the
+# physics is the same scaling rule above with different exponents and replication.
+#   beta, hurst: continuum growth universality classes in 2+1 D, Barabasi & Stanley,
+#     "Fractal Concepts in Surface Growth" (CUP 1995). MBE: conserved surface
+#     diffusion (Lai-Das Sarma / Villain), beta = 1/5, alpha = 2/3. Sputtering:
+#     non-conserved growth with lateral (oblique, energetic) arrival, KPZ class,
+#     beta ~ 0.24, alpha ~ 0.39.
+#   eta_z, eta_x, sigma scale: Jergel, Holy et al., evaporated vs sputtered Mo/Si
+#     multilayers (ECM-18 abstract): sigma 4.5 vs 5.0 Å, lateral xi 80 vs 98 nm,
+#     and much poorer vertical replication for sputtering (ballistic adatoms).
+#     Thermal evaporation stands in for MBE (both low-energy thermal arrival).
+#   sigma_growth and the sputtered eta_z are chosen to match those trends, not fitted.
+GROWTH_METHODS: dict[str, dict[str, float]] = {
+    "MBE": dict(sigma=3.0, beta=0.20, sigma_growth=1.5, hurst=0.65, eta_x=800, eta_z=100000),
+    "sputtering": dict(sigma=3.0, beta=0.24, sigma_growth=3.0, hurst=0.40, eta_x=1000, eta_z=300),
+}
 
 
 def bragg_alpha(p: FeSiParams, order: int = 1) -> float:
@@ -71,9 +121,11 @@ def build_sample(p: FeSiParams):
     transient = ba.ErfTransient()
     cross = ba.CommonDepthCrosscorrelation(p.eta_z * A)
 
+    sig = iter(interface_sigmas(p))
+
     def rough():
         return ba.Roughness(
-            ba.SelfAffineFractalModel(p.sigma * A, p.hurst, p.eta_x * A, 0.5), transient, cross
+            ba.SelfAffineFractalModel(next(sig) * A, p.hurst, p.eta_x * A, 0.5), transient, cross
         )
 
     def mat(name, d):

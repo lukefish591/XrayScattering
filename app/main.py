@@ -358,7 +358,13 @@ def _bornagain_tab(explain):
         )
 
     d = ba_fesi.FeSiParams()
-    sigma = pn.widgets.FloatSlider(name="σ (Å)", start=0.5, end=12.0, step=0.25, value=d.sigma)
+    sigma = pn.widgets.FloatSlider(name="σ substrate (Å)", start=0.5, end=12.0, step=0.25, value=d.sigma)
+    growth = pn.widgets.Select(name="growth method", options=["uniform", *ba_fesi.GROWTH_METHODS], value="uniform")
+    beta = pn.widgets.FloatSlider(name="growth exponent β", start=0.0, end=1.0, step=0.01, value=d.beta)
+    sig_g = pn.widgets.FloatSlider(
+        name="σ growth at 100 Å (Å)", start=0.0, end=10.0, step=0.25, value=d.sigma_growth
+    )
+    sig_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
     h = pn.widgets.FloatSlider(name="Hurst h", start=0.1, end=1.0, step=0.05, value=d.hurst)
     eta_x = pn.widgets.DiscreteSlider(
         name="η_x in-plane (Å)", options=[100, 200, 300, 500, 1000, 2000, 3000, 10000], value=1000
@@ -373,7 +379,9 @@ def _bornagain_tab(explain):
     live = pn.widgets.Checkbox(name="update off-specular live", value=True)
     run = pn.widgets.Button(name="Run off-specular", button_type="primary")
     presets = {
-        "default (conformal)": dict(sigma=5.0, h=0.5, eta_x=1000, eta_z=100000, nb=10, d_fe=40.0, d_si=60.0),
+        "default (conformal)": dict(
+            sigma=5.0, h=0.5, eta_x=1000, eta_z=100000, nb=10, d_fe=40.0, d_si=60.0, beta=0.25, sig_g=0.0
+        ),
         "uncorrelated": dict(eta_z=10),
         "partially correlated": dict(eta_z=300),
         "smooth": dict(sigma=1.5),
@@ -399,6 +407,8 @@ def _bornagain_tab(explain):
             n_bilayers=int(nb.value),
             d_fe=float(d_fe.value),
             d_si=float(d_si.value),
+            beta=float(beta.value),
+            sigma_growth=float(sig_g.value),
         )
 
     render3d = pn.pane.VTK(
@@ -446,17 +456,33 @@ def _bornagain_tab(explain):
         except Exception as exc:
             status.object = f"3D view unavailable: {exc}"
 
+    knobs = (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z), ("nb", nb),
+             ("d_fe", d_fe), ("d_si", d_si), ("beta", beta), ("sig_g", sig_g))
+
+    def apply_growth(*_):
+        if growth.value == "uniform":
+            sig_g.value = 0.0
+            return
+        g = ba_fesi.GROWTH_METHODS[growth.value]
+        for name, w in (("sigma", sigma), ("beta", beta), ("sigma_growth", sig_g),
+                        ("hurst", h), ("eta_x", eta_x), ("eta_z", eta_z)):
+            w.value = g[name]
+
+    def show_sigmas():
+        s = ba_fesi.interface_sigmas(params())
+        sig_info.object = f"σ per interface: substrate {s[-1]:.1f} Å → top {s[0]:.1f} Å"
+
     def apply_preset(*_):
+        growth.value = "uniform"  # presets describe uniform stacks
         vals = {**presets["default (conformal)"], **presets[preset.value]}
-        for name, w in (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z),
-                        ("nb", nb), ("d_fe", d_fe), ("d_si", d_si)):
+        for name, w in knobs:
             if name in vals:
                 w.value = vals[name]
 
     def reset_all(*_):
         preset.value = "default (conformal)"
-        for name, w in (("sigma", sigma), ("h", h), ("eta_x", eta_x), ("eta_z", eta_z),
-                        ("nb", nb), ("d_fe", d_fe), ("d_si", d_si)):
+        growth.value = "uniform"
+        for name, w in knobs:
             w.value = presets["default (conformal)"][name]
 
     def open_window(*_):
@@ -469,18 +495,21 @@ def _bornagain_tab(explain):
     spec_debounced = _debounced(refresh_specular)
     r3d_debounced = _debounced(refresh_3d)
     off_debounced = _debounced(lambda: live.value and refresh_offspec())
-    for widget in (sigma, h, eta_x, eta_z, nb, d_fe, d_si):
+    for widget in (sigma, h, eta_x, eta_z, nb, d_fe, d_si, beta, sig_g):
+        widget.param.watch(lambda *a, **k: show_sigmas(), "value")
         widget.param.watch(lambda *a, **k: spec_debounced(), "value")
         widget.param.watch(lambda *a, **k: off_debounced(), "value")
         widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
     for widget in (size_nm, zexag):
         widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
     preset.param.watch(apply_preset, "value")
+    growth.param.watch(apply_growth, "value")
     reset.on_click(reset_all)
     view3d.on_click(open_window)
     res.param.watch(lambda *a, **k: off_debounced(), "value")
     run.on_click(refresh_offspec)
 
+    show_sigmas()
     refresh_specular()
     refresh_offspec()
     refresh_3d()
@@ -493,6 +522,7 @@ def _bornagain_tab(explain):
         return pn.Column(*parts, width=240, margin=(0, 20, 0, 0))
 
     controls = pn.FlexBox(
+        ctl(section("Growth", growth, beta, sig_g, sig_info)),
         ctl(section("Roughness", sigma, h, eta_x, eta_z)),
         ctl(section("Stack", nb, d_fe, d_si)),
         ctl(section("Presets and 3D", preset, reset, size_nm, zexag, view3d)),
@@ -513,7 +543,7 @@ def _bornagain_tab(explain):
             flex="1 1 100%",
         ),
         card("Real space (drag to rotate, scroll to zoom)", render3d, flex="1 1 100%"),
-        card("Off-specular map", off_plot, explain("bornagain"), flex="1 1 100%"),
+        card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), flex="1 1 100%"),
         card("Specular reflectivity", spec_plot, flex="1 1 100%"),
         sizing_mode="stretch_width",
         margin=0,
