@@ -39,3 +39,24 @@ def test_sputtered_stack_rougher_and_less_conformal_than_mbe():
     sput = replace(base, **m["sputtering"])
     assert fesi.interface_sigmas(sput)[0] > fesi.interface_sigmas(mbe)[0]
     assert sput.eta_z < mbe.eta_z
+
+
+def test_bornagain_tab_swaps_sidebar_controls():
+    if not fesi.available():
+        pytest.skip("BornAgain not installed")
+    import sys
+    from pathlib import Path
+
+    import panel as pn
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.main import make_app
+
+    app = make_app()
+    tabs = next(o for o in app.main if isinstance(o, pn.Tabs))
+    surface, lab, ba = list(app.sidebar)[1:4]
+    assert surface.visible and lab.visible and not ba.visible
+    tabs.active = len(tabs) - 1
+    assert not surface.visible and not lab.visible and ba.visible
+    tabs.active = 0
+    assert surface.visible and lab.visible and not ba.visible

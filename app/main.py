@@ -343,7 +343,10 @@ def _ba_offspec_cached(p, n):
 
 
 def _bornagain_tab(explain):
-    """Fe/Si multilayer in BornAgain: live specular, off-specular map on demand."""
+    """Fe/Si multilayer in BornAgain: live specular, off-specular map on demand.
+
+    Returns (body, sidebar controls); controls is None when BornAgain is missing.
+    """
     if not ba_fesi.available():
         note = (
             "BornAgain 25 is not installed in this Python (or this is the WebAssembly build). "
@@ -355,7 +358,7 @@ def _bornagain_tab(explain):
             sizing_mode="stretch_width",
             margin=0,
             name="bornagain",
-        )
+        ), None
 
     d = ba_fesi.FeSiParams()
     sigma = pn.widgets.FloatSlider(name="σ substrate (Å)", start=0.5, end=12.0, step=0.25, value=d.sigma)
@@ -514,31 +517,24 @@ def _bornagain_tab(explain):
     refresh_offspec()
     refresh_3d()
 
-    def ctl(*parts):
-        for sec in parts:
-            for w in sec.objects[1:]:  # skip the heading pane
-                w.sizing_mode = "fixed"
-                w.width = 230
-        return pn.Column(*parts, width=240, margin=(0, 20, 0, 0))
-
-    controls = pn.FlexBox(
-        ctl(section("Growth", growth, beta, sig_g, sig_info)),
-        ctl(section("Roughness", sigma, h, eta_x, eta_z)),
-        ctl(section("Stack", nb, d_fe, d_si)),
-        ctl(section("Presets and 3D", preset, reset, size_nm, zexag, view3d)),
-        ctl(section("Off-specular", res, live, run)),
-        flex_wrap="wrap",
+    # Lives in the app sidebar, shown in place of the surface controls on this tab.
+    controls = pn.Column(
+        section("Growth", growth, beta, sig_g, sig_info),
+        section("Roughness", sigma, h, eta_x, eta_z),
+        section("Stack", nb, d_fe, d_si),
+        section("Presets and 3D", preset, reset, size_nm, zexag, view3d),
+        section("Off-specular", res, live, run),
         sizing_mode="stretch_width",
         margin=0,
+        visible=False,
     )
-    return pn.Column(
+    body = pn.Column(
         card(
             "BornAgain Fe/Si multilayer",
-            controls,
             status,
             description=(
                 "Full DWBA with per-interface roughness and out-of-plane correlation. "
-                "Placeholder layer values, not measured data."
+                "Placeholder layer values, not measured data. Parameters are in the sidebar."
             ),
             flex="1 1 100%",
         ),
@@ -549,6 +545,7 @@ def _bornagain_tab(explain):
         margin=0,
         name="bornagain",
     )
+    return body, controls
 
 
 def make_app():
@@ -1042,7 +1039,7 @@ def make_app():
     )
 
     one_d_body = _one_d_tab(_explain)
-    ba_body = _bornagain_tab(_explain)
+    ba_body, ba_controls = _bornagain_tab(_explain)
 
     wasm_note = ""
     if in_pyodide():
@@ -1082,11 +1079,25 @@ def make_app():
         dynamic=False,
     )
 
+    # The BornAgain tab has its own parameters: swap them into the sidebar
+    # in place of the surface and lab controls while that tab is open.
+    ba_tab = len(tabs) - 1
+    sidebar_swap = [surface_controls, lab_controls]
+
+    def _swap_sidebar(*_a, **_k):
+        on_ba = tabs.active == ba_tab and ba_controls is not None
+        for sec in sidebar_swap:
+            sec.visible = not on_ba
+        if ba_controls is not None:
+            ba_controls.visible = on_ba
+
+    tabs.param.watch(_swap_sidebar, "active")
+
     template = pn.template.VanillaTemplate(
         title="X-ray scattering",
         design=Shadcn,
         header=[badge],
-        sidebar=[show_ex_row, surface_controls, lab_controls],
+        sidebar=[show_ex_row, surface_controls, lab_controls, *([ba_controls] if ba_controls else [])],
         main=[banner, tabs, footer],
         sidebar_width=380,
     )
