@@ -6,7 +6,10 @@ Not experimental data. Scattering measures intensity, not phase.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import re
 import sys
 import time
 from functools import lru_cache
@@ -55,7 +58,7 @@ except ImportError:  # panel serve app/main.py
         section,
     )
 from xray_scattering.sim import bornagain_fesi as ba_fesi
-from xray_scattering.sim import cofe_pt, wsi_salditt
+from xray_scattering.sim import cofe_pt, genx_fit, wsi_salditt
 from xray_scattering.sim.analysis import analyse, fit_surface
 from xray_scattering.sim.analysis1d import empirical_correlation_1d, invert_C_1d
 from xray_scattering.sim.gisaxs import dwba_validity
@@ -343,6 +346,29 @@ def _ba_offspec_cached(p, n):
     return ba_fesi.offspec(p, n=n)
 
 
+GENX_EXPORTER = _HERE.parent / "tools" / "genx_export.py"
+GENX_PYTHON = os.environ.get("GENX_PYTHON", str(Path.home() / "Developer" / "genx" / "run-genx-python.sh"))
+GENX_MODES = {"σ_r (roughness, as GenX)": "roughness", "total σ": "total"}
+_genx_off_cache: dict = {}  # (params, dataset index, file mtime) -> offspec_counts result
+
+
+def _genx_offspec(p, k, compute):
+    """Cached BornAgain off-specular counts for dataset k; None if not computed and compute is False."""
+    key = (p, k, Path(p.file).stat().st_mtime)
+    if key not in _genx_off_cache:
+        if not compute:
+            return None
+        if len(_genx_off_cache) > 24:
+            _genx_off_cache.clear()
+        _genx_off_cache[key] = genx_fit.offspec_counts(p, p.snapshot["datasets"][k])
+    return _genx_off_cache[key]
+
+
+@lru_cache(maxsize=8)
+def _genx_specular(p, k, mtime):
+    return genx_fit.specular_counts(p, p.snapshot["datasets"][k])
+
+
 def _bornagain_tab(explain):
     """Metal/Si (Mo or Fe) multilayer in BornAgain: live specular, off-specular map on demand.
 
@@ -363,7 +389,38 @@ def _bornagain_tab(explain):
 
     d = ba_fesi.FeSiParams()
     MULTI, TRI, WSI = "Mo/Si growth model", "CoFe/Pt/CoFe/Al (Rianto 2026)", "W/Si (Salditt 1996)"
-    sample = pn.widgets.Select(name="sample", options=[MULTI, TRI, WSI], value=MULTI)
+    GENX = "GenX fit (imported)"
+    genx_fits = genx_fit.list_fits()
+
+    def sample_options():
+        return [MULTI, TRI, WSI] + ([GENX] if genx_fits else [])
+
+    sample = pn.widgets.Select(name="sample", options=sample_options(), value=MULTI)
+    genx_file = pn.widgets.Select(
+        name="fit snapshot", options=genx_fits, value=next(iter(genx_fits.values()), None)
+    )
+    can_convert = Path(GENX_PYTHON).exists() and GENX_EXPORTER.exists() and not in_pyodide()
+    genx_upload = pn.widgets.FileInput(accept=".hgx,.gx", multiple=False, visible=can_convert)
+    genx_upload_help = pn.pane.Markdown(
+        "Drop a fitted GenX file (.hgx) here to import it."
+        if can_convert
+        else (
+            "To import a GenX fit, run in a terminal:  \n"
+            "`~/Developer/genx/run-genx-python.sh tools/genx_export.py FIT.hgx`  \n"
+            "then reload. (Upload needs GenX's Python; set `GENX_PYTHON`.)"
+        ),
+        sizing_mode="stretch_width", margin=(0, 5),
+    )
+    genx_status = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
+    genx_mode_label = pn.pane.Markdown("Diffuse σ (specular always uses total σ)", margin=(4, 5, 0, 5))
+    genx_mode = pn.widgets.RadioButtonGroup(
+        name="diffuse σ", options=list(GENX_MODES), value=next(iter(GENX_MODES)), button_type="default"
+    )
+    genx_reset = pn.widgets.Button(name="Reset h, η_x, η_z, σ scale to fitted")
+    genx_compare = pn.widgets.Button(name="Compare off-specular scans", button_type="primary")
+    genx_info = pn.pane.Markdown("", sizing_mode="stretch_width", margin=(0, 5))
+    genx_plot = pn.pane.Matplotlib(dpi=100, tight=True, sizing_mode="stretch_width")
+    genx_note = pn.pane.Markdown("", sizing_mode="stretch_width")
     wsi_sample = pn.widgets.Select(
         name="W/Si sample",
         options={f"{k}: {wsi_salditt.DEPOSITION[k]}": k for k in wsi_salditt.SAMPLES},
@@ -434,7 +491,19 @@ def _bornagain_tab(explain):
     def is_wsi():
         return sample.value == WSI
 
+    def is_genx():
+        return sample.value == GENX and bool(genx_file.value)
+
     def params():
+        if is_genx():
+            return genx_fit.GenXFitParams(
+                file=genx_file.value,
+                hurst=float(h.value),
+                eta_x=float(eta_x.value),
+                eta_z=float(eta_z.value),
+                sigma_mode=GENX_MODES[genx_mode.value],
+                sigma_scale=float(sig_scale.value),
+            )
         if is_wsi():
             return wsi_salditt.WSiParams(
                 sample=wsi_sample.value,
@@ -474,13 +543,17 @@ def _bornagain_tab(explain):
 
     def refresh_specular():
         p = params()
+        if is_genx():
+            p = genx_fit.with_mode(p, "total")  # interdiffusion damps the specular too
         q, R = _ba_specular_cached(p)
         fig, ax = plt.subplots(figsize=(5.6, 3.4))
         ax.semilogy(q, np.maximum(R, 1e-16), "k")
         ax.set_xlabel(r"$q_z$ (Å$^{-1}$)")
         ax.set_ylabel("R")
         ax.set_ylim(1e-12, 2)
-        if is_wsi():
+        if is_genx():
+            title = f"Specular (total σ), GenX fit: {genx_fit.stack_label(p)} (substrate → surface)"
+        elif is_wsi():
             title = f"Specular, Cu Kα, sample {p.sample}: {wsi_salditt.stack_label(p)}"
         elif is_tri():
             title = f"Specular, Cu Kα, {cofe_pt.stack_label(p)} (substrate → surface)"
@@ -570,6 +643,30 @@ def _bornagain_tab(explain):
 
     def show_sigmas():
         p = params()
+        if is_genx():
+            snap = p.snapshot
+            rows = [
+                f"| {l['name']} | {l['d']:.1f} | {l['sigma']:.1f} | {l['sigma_i']:.1f} | {l['sigma_r']:.1f} "
+                f"| {l['delta'] * 1e6:.2f} | {l['beta'] * 1e7:.2f} |"
+                for l in [snap["substrate"], *snap["layers"][::-1]]
+            ]
+            fom = snap["fom"].get("value")
+            lam = snap["wavelength"]
+            warn = (
+                f"  \n**λ = {lam:g} Å differs from the app's {ba_fesi.WAVELENGTH:g} Å**: the specular and "
+                "off-specular maps use the app's λ; the data comparison uses the fit's."
+                if abs(lam - ba_fesi.WAVELENGTH) > 1e-3 else ""
+            )
+            genx_info.object = (
+                "| layer (bottom up) | d (Å) | σ | σᵢ | σ_r | δ×10⁶ | β×10⁷ |\n|---|---|---|---|---|---|---|\n"
+                + "\n".join(rows)
+                + f"\n\n**{snap['source']}**, GenX {snap['genx_version']}, {snap['model']}, λ {lam:g} Å"
+                + (f", FOM ({snap['fom']['function']}) {fom:.4g}" if fom is not None else "")
+                + f".  \nFitted h {snap['hurst']:.3g}, η_x {snap['eta_x']:.4g} Å, η_z {snap['eta_z']:.4g} Å "
+                "(sliders round η to whole Å). σ is GenX's total width; σ_r = √(σ² − σᵢ²) is the "
+                "roughness part." + warn
+            )
+            return
         if is_wsi():
             v = wsi_salditt.PAPER_VALUES[p.sample]
             cap = v["cap"]
@@ -625,15 +722,134 @@ def _bornagain_tab(explain):
         except Exception as exc:
             status.object = f"3D window unavailable: {exc}"
 
+    def refresh_genx(compute=False):
+        """Measured data, GenX's fit and BornAgain per dataset. Off-specular only when computed."""
+        if not is_genx():
+            return
+        t0 = time.perf_counter()
+        p = params()
+        dss = p.snapshot["datasets"]
+        mtime = Path(p.file).stat().st_mtime
+        ncol = 2 if len(dss) > 1 else 1
+        nrow = -(-len(dss) // ncol)
+        fig, axes = plt.subplots(nrow, ncol, figsize=(5.2 * ncol, 3.1 * nrow), squeeze=False)
+        pending = []
+        for k, ds in enumerate(dss):
+            ax = axes.flat[k]
+            spec = ds["kind"] == "specular"
+            x = np.asarray(ds["two_theta"] if spec else ds["theta"], float)
+            data = genx_fit.has_data(ds)
+            if data:
+                ax.semilogy(x, np.maximum(ds["y"], 1e-3), ".", ms=2.5, color="0.45", label="data")
+            if ds.get("y_sim"):
+                ax.semilogy(x, ds["y_sim"], "--", lw=1.0, color="tab:orange", label="GenX fit")
+            note = ""
+            if spec:
+                y_ba = _genx_specular(genx_fit.with_mode(p, "total"), k, mtime)
+            else:
+                got = _genx_offspec(p, k, compute)
+                y_ba = None if got is None else got[0]
+                if got is None:
+                    pending.append(ds["name"])
+                else:
+                    note = f", diffuse ×{got[1]:.2g} fitted to {got[2]}"
+            if y_ba is not None:
+                ax.semilogy(x, np.maximum(y_ba, 1e-3), "-", lw=1.2, color="tab:blue", label="BornAgain")
+                ref = ds["y"] if data else ds.get("y_sim")
+                if ref is not None:
+                    note = f"BA {genx_fit.log_fom(ref, y_ba):.3f}" + (
+                        f", GenX {genx_fit.log_fom(ds['y'], ds['y_sim']):.3f}" if data and ds.get("y_sim") else ""
+                    ) + note
+            label = ds["name"] + ("" if data else " (simulation only)")
+            ax.set_title(f"{label}\n" + (f"mean |Δlog₁₀| vs {'data' if data else 'GenX'}: {note}" if note else
+                                        "press Compare off-specular scans"), fontsize=8)
+            ax.set_xlabel("2θ (deg)" if spec else "θ = α_i (deg)", fontsize=8)
+            ax.set_ylabel("counts", fontsize=8)
+            ax.tick_params(labelsize=7)
+            if k == 0:
+                ax.legend(fontsize=7)
+        for ax in list(axes.flat)[len(dss):]:
+            ax.set_visible(False)
+        fig.tight_layout()
+        genx_plot.object = fig
+        mode = "total σ" if p.sigma_mode == "total" else "σ_r"
+        genx_note.object = (
+            f"BornAgain with the GenX stack: specular with total σ, diffuse with {mode}, "
+            f"h {p.hurst:.2f}, η_x {p.eta_x:g} Å, η_z {p.eta_z:g} Å, σ ×{p.sigma_scale:g}. "
+            f"Instrument (I0, background, resolution, footprint) as GenX recorded it per scan. "
+            + (f"Off-specular not computed yet for: {', '.join(pending)}. " if pending else "")
+            + f"{time.perf_counter() - t0:.1f}s"
+        )
+
+    def compare_offspec(*_):
+        genx_note.object = "Computing BornAgain off-specular scans (a few seconds each)…"
+        refresh_genx(compute=True)
+
+    def set_discrete(w, v):
+        v = int(round(v))
+        if v not in w.options:
+            w.options = sorted({*w.options, v})
+        w.value = v
+
+    def apply_genx_fitted(*_):
+        if not is_genx():
+            return
+        f = genx_fit.GenXFitParams.from_file(genx_file.value)
+        h.value = round(min(max(f.hurst, h.start), h.end), 2)
+        set_discrete(eta_x, f.eta_x)
+        set_discrete(eta_z, f.eta_z)
+        sig_scale.value = 1.0
+
+    def refresh_fit_list(select=None):
+        nonlocal genx_fits
+        genx_fits = genx_fit.list_fits()
+        genx_file.options = genx_fits
+        if select in genx_fits.values():
+            genx_file.value = select
+        sample.options = sample_options()
+
+    async def on_upload(*_):
+        if not genx_upload.value:
+            return
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", genx_upload.filename or "fit.hgx").strip("_") or "fit.hgx"
+        updir = genx_fit.FITS_DIR / "uploads"
+        updir.mkdir(parents=True, exist_ok=True)
+        src = updir / name
+        src.write_bytes(genx_upload.value)
+        out = genx_fit.FITS_DIR / f"{Path(name).stem}.json"
+        genx_status.object = f"Converting **{name}** with GenX…"
+        proc = await asyncio.create_subprocess_exec(
+            GENX_PYTHON, str(GENX_EXPORTER), str(src), "-o", str(out),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            so, se = await asyncio.wait_for(proc.communicate(), timeout=180)
+        except asyncio.TimeoutError:
+            proc.kill()
+            genx_status.object = f"GenX conversion of **{name}** timed out after 180 s."
+            return
+        if proc.returncode != 0:
+            lines = [l for l in se.decode(errors="replace").splitlines() if "DEBUG" not in l][-12:]
+            genx_status.object = f"GenX could not convert **{name}**:\n```\n" + "\n".join(lines) + "\n```"
+            return
+        refresh_fit_list(select=str(out))
+        genx_status.object = f"Imported **{name}**."
+        if sample.value == GENX:
+            apply_genx_fitted()
+        else:
+            sample.value = GENX
+
     spec_debounced = _debounced(refresh_specular)
     r3d_debounced = _debounced(refresh_3d)
+    genx_debounced = _debounced(lambda: refresh_genx())
     off_debounced = _debounced(lambda: live.value and refresh_offspec())
     for widget in (sigma, h, eta_x, eta_z, nb, metal, d_metal, d_si, d_mix1, d_mix2, beta, sig_g,
-                   sample, pt, sig_scale, wsi_sample, paper_cc):
+                   sample, pt, sig_scale, wsi_sample, paper_cc, genx_file, genx_mode):
         widget.param.watch(lambda *a, **k: show_sigmas(), "value")
         widget.param.watch(lambda *a, **k: spec_debounced(), "value")
         widget.param.watch(lambda *a, **k: off_debounced(), "value")
         widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
+        widget.param.watch(lambda *a, **k: genx_debounced(), "value")
     for widget in (size_nm, zexag):
         widget.param.watch(lambda *a, **k: r3d_debounced(), "value")
     preset.param.watch(apply_preset, "value")
@@ -644,6 +860,10 @@ def _bornagain_tab(explain):
     res.param.watch(lambda *a, **k: off_debounced(), "value")
     map_axes.param.watch(lambda *a, **k: refresh_offspec(), "value")  # replot only; result is cached
     run.on_click(refresh_offspec)
+    genx_compare.on_click(compare_offspec)
+    genx_reset.on_click(apply_genx_fitted)
+    genx_file.param.watch(apply_genx_fitted, "value")
+    genx_upload.param.watch(on_upload, "value")
 
     show_sigmas()
     refresh_specular()
@@ -658,7 +878,22 @@ def _bornagain_tab(explain):
     ]
     tri_section = section("Paper sample", pt, tri_info)
     wsi_section = section("Paper sample", wsi_sample, paper_cc, wsi_info)
+    genx_section = section(
+        "GenX fit", genx_file, genx_mode_label, genx_mode, genx_reset, genx_compare, genx_info
+    )
+    import_section = section("Import GenX fit", genx_upload_help, genx_upload, genx_status)
     scale_row = pn.Column(sig_scale, sizing_mode="stretch_width", margin=0)
+    genx_card = card(
+        "GenX fit: data vs BornAgain",
+        genx_note,
+        genx_plot,
+        explain("genx"),
+        description=(
+            "Your measured scans, GenX's fit (dashed) and BornAgain run on the same fitted stack "
+            "and instrument (solid). Specular updates live; off-specular scans run on demand."
+        ),
+        flex="1 1 100%",
+    )
 
     def apply_wsi_paper(*_):
         if is_wsi():
@@ -666,13 +901,16 @@ def _bornagain_tab(explain):
             h.value, eta_x.value = v["hurst"], v["xi"]
 
     def on_sample(*_):
-        tri, wsi = is_tri(), is_wsi()
+        tri, wsi, gx = is_tri(), is_wsi(), is_genx()
         tri_section.visible = tri
         wsi_section.visible = wsi
-        scale_row.visible = tri or wsi
+        genx_section.visible = gx
+        genx_card.visible = gx
+        scale_row.visible = tri or wsi or gx
         for w in multi_only:
-            w.visible = not (tri or wsi)
+            w.visible = not (tri or wsi or gx)
         apply_wsi_paper()
+        apply_genx_fitted()
 
     wsi_sample.param.watch(apply_wsi_paper, "value")
 
@@ -683,12 +921,14 @@ def _bornagain_tab(explain):
         section("Sample", sample),
         tri_section,
         wsi_section,
+        genx_section,
         scale_row,
         multi_only[0],
         section("Roughness", sigma, h, eta_x, eta_z),
         multi_only[1],
         section("Presets and 3D", preset, reset, size_nm, zexag, view3d),
         section("Off-specular", map_axes, res, live, run),
+        import_section,
         sizing_mode="stretch_width",
         margin=0,
         visible=False,
@@ -699,12 +939,13 @@ def _bornagain_tab(explain):
             status,
             description=(
                 "Full DWBA with per-interface roughness and out-of-plane correlation. "
-                "Pick the Mo/Si growth model, the CoFe/Pt/CoFe/Al sample of Rianto et al. (2026) "
-                "or the W/Si multilayers of Salditt et al. (1996) in the sidebar, where all "
-                "parameters are."
+                "Pick the Mo/Si growth model, the CoFe/Pt/CoFe/Al sample of Rianto et al. (2026), "
+                "the W/Si multilayers of Salditt et al. (1996) or an imported GenX fit in the "
+                "sidebar, where all parameters are."
             ),
             flex="1 1 100%",
         ),
+        genx_card,
         card("Real space (drag to rotate, scroll to zoom)", render3d, flex="1 1 100%"),
         card("Off-specular map", off_plot, explain("bornagain"), explain("growth"), explain("cofe_pt"), explain("wsi"), flex="1 1 100%"),
         card("Specular reflectivity", spec_plot, flex="1 1 100%"),

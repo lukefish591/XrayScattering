@@ -501,6 +501,16 @@ ITEMS: dict[str, Item] = {
         slider="Pick a sample; h and η_x jump to the paper's values. 'paper vertical correlation' uses the q-dependent ξ⊥ above; untick it to use the η_z slider. σ scale multiplies all σ.",
         limits="Cu Kα, whereas the diffuse data used 1.354 Å. h = 0.1 stands in for the logarithmic correlation (BornAgain's spectrum vanishes at h = 0). B's ν is the mean of A, D and E (not evaluated in the paper). C's ξ⊥ is read off Fig. 6(b). Sample F, period fluctuations within a stack and the substrate's native oxide are not modelled.",
     ),
+    "genx": Item(
+        title="More about importing GenX fits",
+        blurb="A fitted GenX model, rebuilt layer by layer in BornAgain. tools/genx_export.py runs inside GenX's own Python, evaluates your model script with the fitted parameter table, and saves the resolved stack and your scans as a JSON snapshot in data/genx/. Uploading a .hgx file in the sidebar runs the same exporter.",
+        what="Each layer keeps GenX's thickness, its δ and β at the fit's wavelength (δ − iβ = r_e ρ λ²f/2π, the same formula as GenX's own interdiff_ba module) and the width of its top interface. GenX's interdiff model splits that width into roughness σ_r and interdiffusion σᵢ. The lateral parameters h, η_x and η_z map one-to-one onto BornAgain's self-affine roughness and common-depth cross-correlation.",
+        eq=r"$$\sigma^{2}=\sigma_r^{2}+\sigma_i^{2},\qquad \langle h_i h_j\rangle\propto e^{-\lvert z_i-z_j\rvert/\eta_z}\,C_{h,\eta_x}(R)$$",
+        inline=r"Both roughness and interdiffusion damp the specular by a Névot–Croce factor in the total \(\sigma\), but only the height fluctuations \(\sigma_r\) scatter diffusely. BornAgain has one \(\sigma\) per interface, so the specular uses \(\sigma\) and the diffuse uses \(\sigma_r\), as GenX does.",
+        scattering="With total σ BornAgain's specular reproduces GenX's fit almost exactly, since both run Parratt with Névot–Croce on the same stack. Rocking and longitudinal scans are BornAgain's DWBA diffuse plus a Gaussian specular peak of width √((res/2)² + (detres/2)²), plus the background GenX fitted for that scan.",
+        slider="Pick a snapshot; h, η_x, η_z and σ scale jump to the fitted values and can then be changed. 'Diffuse σ' switches the diffuse roughness between σ_r (GenX's choice) and total σ. 'Compare off-specular scans' runs the slower diffuse scans; specular updates live.",
+        limits="BornAgain's diffuse intensity is not on GenX's absolute scale, so one factor per scan is fitted to your data (median log ratio away from the specular ridge), or to GenX's curve for simulation-only scans. GenX's DWBA and BornAgain's differ in detail (GenX integrates in q_y and Taylor-expands the roughness term), so the diffuse shapes should agree closely but not exactly. Only interdiff/spec_nx-style X-ray models with one Sim call per dataset are supported; magnetic and neutron models are not.",
+    ),
     "sweep": Item(
         title="More about the diagnostic sweep",
         blurb="Locks the current left-hand surface and sweeps one measurement knob at a time. Scores fitted C(R) and (σ, ξ, h) against the true surface — never RMSE of a rebuilt z(x,y). Click Run sweep; sliders do not trigger it.",
