@@ -40,3 +40,9 @@ data/**/*.dat
 data/**/*.xy
 data/**/*.xye
 !data/**/README.md
+
+# GenX fits and their exported snapshots hold measured data
+*.hgx
+*.gx
+data/genx/*.json
+data/genx/uploads/
