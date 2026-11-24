@@ -56,6 +56,8 @@ class Ledger:
     ROWS = [
         # key, quantity, theory, paper
         ("beta", "Growth: w ∝ t<sup>β</sup>", "½ RD · ¼ EW · ⅜ Mullins · ⅓ KPZ", "—"),
+        ("psd", "Spectrum: P ∝ q<sup>−n</sup>", "n = 2 EW · 4 Mullins", "P = 1/(2νq²), Eq. 3"),
+        ("z_growth", "Lateral ξ ∝ t<sup>1/z</sup>", "z = 2 EW · 4 Mullins", "z = 2 (A, D, E)"),
     ]
 
     def __init__(self):
@@ -209,6 +211,103 @@ def _stage_grow(ledger: Ledger):
     return controls, status, plots
 
 
+# --- stage 2: spectrum -----------------------------------------------------------
+
+
+def _stage_spectrum(ledger: Ledger):
+    linear = [m for m in gr.MODELS if m != "KPZ"]
+    model = pn.widgets.Select(name="Growth model", options=linear, value="Edwards-Wilkinson")
+    nu = pn.widgets.FloatSlider(name="ν, relaxation (Å)", start=0.5, end=40.0, step=0.5, value=8.4)
+    kappa = pn.widgets.FloatSlider(name="κ, surface diffusion (Å³)", start=10.0, end=2000.0, step=10.0, value=300.0)
+    D = pn.widgets.FloatSlider(name="D, noise (Å²)", start=0.5, end=20.0, step=0.5, value=4.0)
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000, width=90)
+    widgets = [model, nu, kappa, D, seed]
+    psd_plot, xi_plot = _mpl(), _mpl()
+    status = _md("")
+    t_show = [30.0, 300.0, 3000.0, 30000.0]
+    colors = ["#a1a1aa", "#2563eb", "#16a34a", "#dc2626"]
+
+    def refresh():
+        t0 = time.perf_counter()
+        m = model.value
+        nu.visible = m == "Edwards-Wilkinson"
+        kappa.visible = m == "Mullins"
+        p = gr.GrowthParams(
+            model=m,
+            nu=float(nu.value),
+            kappa=float(kappa.value) if m == "Mullins" else 0.0,
+            D=float(D.value), N=2048, dx=4.0, seed=int(seed.value), n_real=6,
+        )
+        ts = np.unique(np.concatenate([np.geomspace(10, 1e5, 15), t_show]))
+        run = gr.grow(p, ts)
+
+        fig, ax = plt.subplots(figsize=(5.4, 3.8))
+        slope = float("nan")
+        for t, c in zip(t_show, colors):
+            k = int(np.argmin(np.abs(ts - t)))
+            q, P = run.psd(k)
+            qb, Pb = gr.log_bin(q, P, 45)
+            ax.loglog(qb, Pb, "o", ms=3, color=c)
+            ax.loglog(q, gr.ew_spectrum(q, t, p.omega, p.D), color=c, lw=1.2, label=f"t = {t:g} Å")
+        q, P = run.psd(len(ts) - 1)
+        if m != "random deposition":
+            # steady range: modes with 2 omega t > 3 at the last time
+            w = p.omega(q)
+            slope, _ = fit_slope(q, P, xmin=float(q[np.argmax(2 * w * ts[-1] > 3)]), xmax=0.5)
+        ax.set_xlabel("q (Å⁻¹)")
+        ax.set_ylabel("P(q) (Å³)")
+        ax.set_title("Dots: simulation · lines: mode-by-mode formula", fontsize=9)
+        ax.legend(fontsize=7, loc="lower left")
+        fig.tight_layout()
+        psd_plot.object = fig
+        plt.close(fig)
+
+        xis = np.array([gr.correlation_length(run.h[k], p.dx) for k in range(len(ts))])
+        L = p.N * p.dx
+        ok = np.isfinite(xis) & (xis > 3 * p.dx) & (xis < 0.1 * L) & (ts >= 30)
+        inv_z, A = fit_slope(ts[ok], xis[ok]) if ok.sum() >= 3 else (float("nan"), float("nan"))
+        fig, ax = plt.subplots(figsize=(4.4, 3.8))
+        ax.loglog(ts, xis, "o", ms=4, color="#18181b", label="ξ(t), sim")
+        if np.isfinite(inv_z):
+            ax.loglog(ts[ok], A * ts[ok] ** inv_z, color="#dc2626", lw=2,
+                      label=f"fit 1/z = {inv_z:.2f}  (z = {1 / inv_z:.2f})")
+        ax.axhline(1500, color="#a1a1aa", ls=":", lw=1)
+        ax.text(ts[-1], 1500 * 1.1, "Salditt A: ξ ≈ 1500 Å", fontsize=7, color="#71717a", ha="right")
+        ax.set_xlabel("t, film thickness (Å)")
+        ax.set_ylabel("ξ, lateral correlation length (Å)")
+        ax.legend(fontsize=7, loc="lower right")
+        fig.tight_layout()
+        xi_plot.object = fig
+        plt.close(fig)
+
+        if np.isfinite(slope):
+            ledger.set("psd", f"{-slope:.2f} ({_short(m)})")
+        if np.isfinite(inv_z):
+            ledger.set("z_growth", f"{1 / inv_z:.2f} ({_short(m)})")
+        status.object = (
+            f"Box {L:.0f} Å · {p.n_real} realisations · {time.perf_counter() - t0:.2f} s. "
+            "ξ is where the height autocorrelation falls to half."
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(
+        pn.Column(model, seed, width=240),
+        pn.Column(nu, kappa, D, width=280),
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(psd_plot, xi_plot)
+
+
+def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
+    return pn.Row(
+        pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
+        pn.Column(b, styles={"flex": flex[1], "min-width": "0"}),
+        sizing_mode="stretch_width",
+        styles={"flex-wrap": "wrap"},
+    )
+
+
 def _short(model: str) -> str:
     return {"random deposition": "RD", "Edwards-Wilkinson": "EW"}.get(model, model)
 
@@ -223,6 +322,7 @@ def _wire(widgets, refresh):
 
 BUILDERS = {
     "grow": _stage_grow,
+    "spectrum": _stage_spectrum,
 }
 
 

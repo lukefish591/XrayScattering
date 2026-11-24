@@ -101,6 +101,34 @@ class GrowthRun:
         return q[m], P[m]
 
 
+def correlation_length(h: np.ndarray, dx: float, frac: float = 0.5) -> float:
+    """Lateral xi: the lag where the autocorrelation C(r)/C(0) first drops below `frac`.
+
+    h is [realisation, x]; C is averaged over realisations.
+    """
+    hc = h - h.mean(axis=-1, keepdims=True)
+    H = np.fft.fft(hc, axis=-1)
+    C = np.fft.ifft(np.abs(H) ** 2, axis=-1).real.mean(axis=0)
+    c = C[: h.shape[-1] // 2] / C[0]
+    i = np.nonzero(c < frac)[0]
+    if not i.size or i[0] == 0:
+        return float("nan")
+    i = i[0]
+    return float(dx * (i - 1 + (c[i - 1] - frac) / (c[i - 1] - c[i])))
+
+
+def log_bin(q, P, n: int = 40):
+    """Average P in n log-spaced q bins (for plotting noisy spectra)."""
+    edges = np.geomspace(q.min(), q.max() * 1.0001, n + 1)
+    qc, Pc = [], []
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (q >= a) & (q < b)
+        if m.any():
+            qc.append(np.sqrt(a * b))
+            Pc.append(P[m].mean())
+    return np.array(qc), np.array(Pc)
+
+
 def grow(p: GrowthParams, times) -> GrowthRun:
     """Grow from a flat start and record h at each of `times` (Å of film, increasing)."""
     times = np.asarray(times, dtype=float)

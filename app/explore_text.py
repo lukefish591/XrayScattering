@@ -45,4 +45,31 @@ STAGES = {
             "appear, β = ⅓."
         ),
     ),
+    "spectrum": StageText(
+        label="2 · Fourier view",
+        title="The same growth, one wavelength at a time",
+        lead=(
+            "Split the interface into sine waves of wavevector q. In a linear growth "
+            "equation each wave grows and relaxes **on its own**: noise feeds every q "
+            "equally, and relaxation removes a wave at a rate ω(q) = νq² (EW). Short "
+            "waves reach their steady amplitude almost at once; long waves are still "
+            "growing. So the power spectrum P(q) is a **power law** q⁻² at high q and a "
+            "flat plateau at low q. The corner between them, q* ≈ (νt)<sup>−½</sup>, "
+            "moves to longer wavelengths as the film thickens: the lateral correlation "
+            "length grows as ξ ∝ t<sup>1/z</sup> with z = 2."
+        ),
+        eq=(
+            r"$$\frac{d h_q}{dt} = -\omega(q)\,h_q + \eta_q,\qquad "
+            r"P(q,t)=\frac{D\left(1-e^{-2\omega(q)t}\right)}{2\,\omega(q)}"
+            r"\;\xrightarrow{\;t\to\infty\;}\;\frac{D}{2\nu q^{2}}$$"
+        ),
+        look=(
+            "- The dots are the simulated spectrum; the lines are the formula above. "
+            "They agree, mode by mode.\n"
+            "- **Mullins**: ω = κq⁴, so the steady slope is −4 and z = 4.\n"
+            "- **Random deposition**: ω = 0, nothing relaxes, P stays flat and ξ never grows.\n"
+            "- This P(q) = D/(2νq²) is the self-correlation spectrum Salditt uses in "
+            "Eq. (3). Later stages show that diffuse scattering measures it."
+        ),
+    ),
 }
