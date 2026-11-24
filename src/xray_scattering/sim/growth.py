@@ -307,6 +307,44 @@ def ew_surface_2d(N: int, dx: float, t: float, nu: float, D: float, seed: int = 
     return np.fft.ifft2(W * np.sqrt(P) / dx).real
 
 
+def self_affine_surface_2d(N: int, dx: float, sigma: float, xi: float, H: float, seed: int = 1):
+    """Self-affine 2D surface, P(q) ~ (1 + (q xi)^2)^-(1+H), scaled to rms sigma."""
+    rng = np.random.default_rng(seed)
+    q1 = qgrid(N, dx)
+    qq = np.sqrt(q1[:, None] ** 2 + q1[None, :] ** 2)
+    P = (1 + (qq * xi) ** 2) ** (-(1 + H))
+    W = np.fft.fft2(rng.standard_normal((N, N)))
+    h = np.fft.ifft2(W * np.sqrt(P)).real
+    return h * sigma / h.std()
+
+
+def phase_screen_S(hs, qz: float):
+    """Diffuse part of |FFT e^{i q_z h}|^2 averaged over surfaces (per pixel); no 1/q_z^2."""
+    F = np.array([np.fft.fft2(np.exp(1j * qz * h)) for h in hs])
+    coh = np.abs(F.mean(axis=0)) ** 2
+    inc = (np.abs(F) ** 2).mean(axis=0) - coh
+    if len(hs) > 1:
+        inc = inc * len(hs) / (len(hs) - 1)
+    return np.maximum(inc, 0.0) / hs[0].size
+
+
+def radial_average(I, dx: float, nbins: int = 40):
+    """Log-binned radial average of a 2D FFT-ordered array; returns q, I(q)."""
+    N = I.shape[0]
+    q1 = qgrid(N, dx)
+    qq = np.sqrt(q1[:, None] ** 2 + q1[None, :] ** 2)
+    m = qq > 0
+    return log_bin(qq[m], I[m], nbins)
+
+
+def log_slope_B(r, g, rmin: float, rmax: float) -> float:
+    """B in C(r) = A - B ln r, from g(r) = 2B ln r + c."""
+    m = (r >= rmin) & (r <= rmax)
+    if m.sum() < 3:
+        return float("nan")
+    return float(np.polyfit(np.log(r[m]), g[m], 1)[0] / 2)
+
+
 def radial_g(h: np.ndarray, dx: float, nbins: int = 40):
     """Height-difference function g(r) = <(h(r') - h(r'+r))^2>, radially averaged."""
     N = h.shape[0]

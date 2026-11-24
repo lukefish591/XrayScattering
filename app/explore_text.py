@@ -163,4 +163,37 @@ STAGES = {
             "(the paper's Sec. V integration method)."
         ),
     ),
+    "surface": StageText(
+        label="6 · Lines → surfaces",
+        title="Real interfaces are 2D, and that makes EW logarithmic",
+        lead=(
+            "Everything so far lived in a 2D slice (x, z). A real interface is a "
+            "surface h(x, y). The growth law does not change, and each mode still "
+            "settles to P = D/(2νq²). But integrating q⁻² over a **2D** q-plane gives a "
+            "logarithm, not a power: the height difference grows as g(r) ∝ ln r, the "
+            "borderline case H = 0. Diffuse scattering turns that logarithm into a "
+            "power law whose exponent depends on q<sub>z</sub>: S(q<sub>∥</sub>) ∝ "
+            "q<sub>∥</sub><sup>−(2 − q<sub>z</sub>²B)</sup>, with B the slope of the log. "
+            "A self-affine surface instead gives q<sub>∥</sub><sup>−(2+2H)</sup>, always "
+            "steeper than 2. Salditt measured γ = 1.56–2.1 for samples A, B, D and E. "
+            "Only the logarithm can do that."
+        ),
+        eq=(
+            r"$$C(r)=A-B\ln r\;\Rightarrow\;S(q_\parallel)\propto\frac{1}{q_z^{2}}\int d^2r\,"
+            r"\big(e^{q_z^2C(r)}-1\big)e^{i\mathbf q_\parallel\cdot\mathbf r}\propto "
+            r"q_\parallel^{-(2-q_z^{2}B)},\qquad C(r)=\sigma^2e^{-(r/\xi)^{2H}}\Rightarrow q_\parallel^{-(2+2H)}$$"
+        ),
+        look=(
+            "- Left: g(r) on a log-r axis. For EW it is a straight line, i.e. ln r. "
+            "Switch to self-affine and it bends upward as r<sup>2H</sup>.\n"
+            "- Raise q<sub>z</sub>: the EW exponent drops below 2 (paper Sec. V, Figs. 8–9). "
+            "Self-affine stays at 2 + 2H until q<sub>z</sub>σ ≳ 1.\n"
+            "- **γ map**: the paper's four low-pressure samples sit on the log line "
+            "γ = 2 − q<sub>z</sub>²σ²/2 (Salditt's B = σ²/2). Sample C, sputtered above the "
+            "thermalization pressure, needs H = 0.7.\n"
+            "- The longitudinal scans of Fig. 2 follow too: I ∝ q<sub>z</sub>⁻¹ P(q<sub>z</sub>ω) "
+            "gives q<sub>z</sub>⁻³ for the log and q<sub>z</sub><sup>−4.4</sup> for H = 0.7 "
+            "(paper: −2.5…−3 and −4…−4.5)."
+        ),
+    ),
 }

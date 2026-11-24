@@ -44,6 +44,11 @@ def gamma_self_affine(H: float) -> float:
     return 2.0 + 2.0 * H
 
 
+def gamma_log_B(qz: float, B: float) -> float:
+    """Logarithmic C(r) = A - B ln r: e^{q_z^2 C} ~ r^{-q_z^2 B}, so S ~ q^-(2 - q_z^2 B)."""
+    return 2.0 - qz**2 * B
+
+
 def gamma_log(qz_sigma: float) -> float:
     """Logarithmic C(r) = A - B ln r with B = sigma^2/2: S ~ q^-(2 - (q_z sigma)^2 / 2).
 
@@ -55,6 +60,14 @@ def gamma_log(qz_sigma: float) -> float:
 def fresnel_tail() -> float:
     return 4.0
 
+
+# Second Bragg sheet q_z = 2 (2 pi / d) and the sigma Salditt uses with B = sigma^2 / 2 (Sec. V)
+PAPER_GAMMA_POINTS = {
+    "A": dict(qz=4 * 3.14159265 / 97.0, sigma=7.0, gamma=1.59),
+    "B": dict(qz=4 * 3.14159265 / 109.0, sigma=5.5, gamma=1.8),
+    "D": dict(qz=4 * 3.14159265 / 88.0, sigma=7.0, gamma=1.0),
+    "E": dict(qz=4 * 3.14159265 / 80.0, sigma=3.0, gamma=2.1),
+}
 
 PAPER_EXPONENTS = {
     "gamma": {"A": 1.59, "B": 1.8, "D": 1.0, "E": 2.1},

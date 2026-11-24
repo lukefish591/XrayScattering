@@ -25,7 +25,7 @@ except ImportError:  # flat layout (panel serve app/main.py, Pyodide)
 from xray_scattering.sim import growth as gr
 from xray_scattering.sim import multilayer2d as ml
 from xray_scattering.sim.wsi_salditt import OPTICS
-from xray_scattering.sim.powerlaws import BETA, fit_slope
+from xray_scattering.sim.powerlaws import BETA, PAPER_GAMMA_POINTS, fit_slope
 
 SI_COLOR = "#93c5fd"
 W_COLOR = "#52525b"
@@ -64,6 +64,8 @@ class Ledger:
         ("diff_line", "Diffuse: I ∝ q<sub>x</sub><sup>−n</sup> (line)", "n = 2: copies P(q) of EW in 1D", "—"),
         ("z_fwhm", "Bragg-sheet FWHM ∝ q<sup>z</sup>", "z = 2 EW", "Fig. 6: 2 ± 0.2 (A, D, E) · 1.37 (C)"),
         ("zone", "Zone integral ∝ q<sup>−n</sup> (lines)", "follows mean self-spectrum", "γ = 1.56–2.1 (2D, see stage 6)"),
+        ("gamma", "Diffuse S(q<sub>∥</sub>) ∝ q<sub>∥</sub><sup>−γ</sup> (2D)", "2 − q<sub>z</sub>²B (log) · 2 + 2H (self-affine)", "1.59 A · 1.8 B · ≈1 D · 2.1 E · H = 0.7 C"),
+        ("long", "Longitudinal diffuse ∝ q<sub>z</sub><sup>−n</sup>", "n ≈ 1 + γ: 3 (log) · 4.4 (H = 0.7)", "Fig. 2: 2.5–3 (A) · 4–4.5 (C)"),
         ("z_rep", "Vertical ξ<sub>⊥</sub> ∝ q<sup>−z</sup>", "z = 2 EW · 3/2 KPZ (1D)", "2 ± 0.2 (A, D, E) · 1.37 (C)"),
     ]
 
@@ -646,6 +648,124 @@ def _stage_sheets(ledger: Ledger):
     return controls, status, _two_plots(map_plot, side_plot, ("1 1 360px", "1 1 340px"))
 
 
+# --- stage 6: 2D surfaces -----------------------------------------------------------
+
+
+def _stage_surface(ledger: Ledger):
+    fam = pn.widgets.Select(name="Interface", options=["2D Edwards–Wilkinson (log)", "Self-affine"],
+                            value="2D Edwards–Wilkinson (log)")
+    sigma = pn.widgets.FloatSlider(name="σ, rms roughness (Å)", start=2.0, end=12.0, step=0.5, value=7.0)
+    H = pn.widgets.FloatSlider(name="H, Hurst exponent", start=0.1, end=0.9, step=0.05, value=0.7)
+    xi = pn.widgets.FloatSlider(name="ξ, correlation length (Å)", start=50.0, end=1500.0, step=25.0, value=150.0)
+    qz = pn.widgets.FloatSlider(name="q_z (Å⁻¹) — 0.13 is sample A's sheet II", start=0.03, end=0.4,
+                                step=0.01, value=0.13)
+    right = pn.widgets.RadioButtonGroup(name="Plot", options=["S(q∥)", "γ map"], value="S(q∥)")
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000, width=90)
+    widgets = [fam, sigma, H, xi, qz, right, seed]
+    left_plot, right_plot = _mpl(), _mpl()
+    status = _md("")
+    N, dx, n_real = (256, 8.0, 3) if in_pyodide() else (512, 4.0, 5)
+
+    def refresh():
+        t0 = time.perf_counter()
+        log = fam.value.startswith("2D")
+        H.visible = xi.visible = not log
+        sg = float(sigma.value)
+        if log:  # EW grown to sample A's thickness, scaled to sigma (linear: same as changing D)
+            hs = [gr.ew_surface_2d(N, dx, t=5800.0, nu=8.4, D=4.0, seed=int(seed.value) + k) for k in range(n_real)]
+            sc = sg / np.mean([h.std() for h in hs])
+            hs = [h * sc for h in hs]
+        else:
+            hs = [gr.self_affine_surface_2d(N, dx, sg, float(xi.value), float(H.value), int(seed.value) + k)
+                  for k in range(n_real)]
+        r, g = gr.radial_g(hs[0], dx)
+        B = gr.log_slope_B(r, g, 3 * dx, 50 * dx)
+        q = float(qz.value)
+        Sq = gr.phase_screen_S(hs, q)
+        qb, Sb = gr.radial_average(Sq, dx, 40)
+        lo, hi = 0.03, min(0.4, 0.4 * np.pi / dx)
+        gam, A = fit_slope(qb, Sb, lo, hi)
+        gam = -gam
+
+        fig, (a0, a1) = plt.subplots(1, 2, figsize=(6.4, 3.4), gridspec_kw={"width_ratios": [1, 1.3]})
+        crop = hs[0][: int(600 / dx), : int(600 / dx)]
+        a0.imshow(crop, cmap="cividis", extent=[0, crop.shape[1] * dx, 0, crop.shape[0] * dx], origin="lower")
+        a0.set_title("h(x, y), 600 Å", fontsize=9)
+        a0.set_xlabel("x (Å)")
+        a0.set_ylabel("y (Å)")
+        a0.grid(False)
+        a1.semilogx(r, g, "o", ms=3, color="#18181b", label="g(r), sim")
+        if np.isfinite(B):
+            rr = r[(r >= 3 * dx) & (r <= 50 * dx)]
+            c = np.mean(g[(r >= 3 * dx) & (r <= 50 * dx)] - 2 * B * np.log(rr))
+            a1.semilogx(rr, 2 * B * np.log(rr) + c, color="#2563eb", lw=1.5, label=f"2B ln r, B = {B:.1f} Å²")
+        a1.set_xlabel("r (Å)")
+        a1.set_ylabel("g(r) = ⟨(h(r) − h(0))²⟩ (Å²)")
+        a1.set_title("Height difference, log-r axis", fontsize=9)
+        a1.legend(fontsize=7, loc="upper left")
+        fig.tight_layout()
+        left_plot.object = fig
+        plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(4.8, 3.9))
+        if right.value == "S(q∥)":
+            ax.loglog(qb, Sb, "o", ms=3, color="#18181b", label=f"diffuse, q_z = {q:.2f} (q_zσ = {q * sg:.2f})")
+            if np.isfinite(gam):
+                m = (qb >= lo) & (qb <= hi)
+                ax.loglog(qb[m], A * qb[m] ** (-gam), color="#dc2626", lw=2, label=f"fit γ = {gam:.2f}")
+            th = 2 - q**2 * B if log else 2 + 2 * float(H.value)
+            k = len(qb) // 2
+            _guide(ax, qb, -th, qb[k], Sb[k] * 3, f"theory γ = {th:.2f}", color="#2563eb")
+            ax.set_xlabel("q∥ (Å⁻¹)")
+            ax.set_ylabel("S(q∥) (arb.)")
+            ax.set_title("Diffuse intensity of the 2D surface", fontsize=9)
+            ax.legend(fontsize=7, loc="lower left")
+        else:
+            x = np.linspace(0, 1.4, 50)
+            ax.plot(x, 2 - x, color="#2563eb", lw=1.5, label="log: γ = 2 − q_z²B")
+            for hh in (0.1, 0.3, 0.5, 0.7, 1.0):
+                ax.axhline(2 + 2 * hh, color="#d97706", lw=0.8, ls="--")
+                ax.text(1.38, 2 + 2 * hh + 0.04, f"H = {hh:g}", fontsize=7, color="#d97706", ha="right")
+            ax.axhspan(2, 4.2, color="#fef3c7", alpha=0.5, lw=0)
+            ax.text(0.02, 3.6, "self-affine region (γ ≥ 2)", fontsize=7, color="#92400e")
+            for name, d in PAPER_GAMMA_POINTS.items():
+                xx = d["qz"] ** 2 * d["sigma"] ** 2 / 2
+                ax.plot(xx, d["gamma"], "s", ms=7, color="#16a34a")
+                ax.text(xx + 0.02, d["gamma"] - 0.12, name, fontsize=8, color="#16a34a")
+            ax.plot([0.03], [3.4], "s", ms=7, color="#dc2626")
+            ax.text(0.06, 3.32, "C (H = 0.7)", fontsize=8, color="#dc2626")
+            if np.isfinite(gam):
+                xx = q**2 * B if log else 0.0
+                ax.plot([xx], [gam], "o", ms=8, mfc="none", mec="#18181b", mew=1.5, label="this sim")
+            ax.set_xlim(0, 1.4)
+            ax.set_ylim(0.6, 4.2)
+            ax.set_xlabel("q_z² B   (paper: q_z²σ²/2)")
+            ax.set_ylabel("γ")
+            ax.set_title("Salditt's samples: squares · this sim: circle", fontsize=9)
+            ax.legend(fontsize=7, loc="lower left")
+        fig.tight_layout()
+        right_plot.object = fig
+        plt.close(fig)
+
+        if np.isfinite(gam):
+            ledger.set("gamma", f"{gam:.2f} ({'log' if log else f'H = {H.value:g}'}, q_z = {q:.2f})")
+            ledger.set("long", f"≈ {1 + gam:.1f} (from γ)")
+        status.object = (
+            f"{n_real} surfaces of {N}² × {dx:g} Å · σ = {sg:g} Å · "
+            f"B from g(r) = {B:.1f} Å² (Salditt's convention B = σ²/2 = {sg**2 / 2:.1f}) · "
+            f"{time.perf_counter() - t0:.2f} s"
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(
+        pn.Column(fam, sigma, H, xi, width=280),
+        pn.Column(qz, right, seed, width=300),
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(left_plot, right_plot, ("3 1 420px", "2 1 320px"))
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -673,17 +793,22 @@ BUILDERS = {
     "stack": _stage_stack,
     "line": _stage_line,
     "sheets": _stage_sheets,
+    "surface": _stage_surface,
 }
 
 
 def _stage_page(key: str, ledger: Ledger):
     text = STAGES[key]
     controls, status, plots = BUILDERS[key](ledger)
-    intro = pn.Row(
-        pn.Column(_md(text.lead), _tex(text.eq), styles={"flex": "3 1 380px", "min-width": "0"}),
-        pn.Column(_md(text.look), styles={"flex": "2 1 260px", "min-width": "0"}),
+    intro = pn.Column(
+        pn.Row(
+            pn.Column(_md(text.lead), styles={"flex": "3 1 380px", "min-width": "0"}),
+            pn.Column(_md(text.look), styles={"flex": "2 1 260px", "min-width": "0"}),
+            sizing_mode="stretch_width",
+            styles={"flex-wrap": "wrap"},
+        ),
+        pn.Column(_tex(text.eq), sizing_mode="stretch_width", styles={"overflow-x": "auto"}),
         sizing_mode="stretch_width",
-        styles={"flex-wrap": "wrap"},
     )
     return pn.Column(
         card(text.title, intro, flex="1 1 100%"),
@@ -724,7 +849,12 @@ def explore_tab():
     next_b.on_click(lambda e: step(1))
     show()
 
-    nav = pn.Row(prev_b, strip, next_b, sizing_mode="stretch_width", margin=(0, 0, 10, 0))
+    nav = pn.Column(
+        strip,
+        pn.Row(prev_b, pn.HSpacer(), next_b, sizing_mode="stretch_width", margin=0),
+        sizing_mode="stretch_width",
+        margin=(0, 0, 10, 0),
+    )
     ledger_card = card(
         "Power-law ledger",
         ledger.pane,
