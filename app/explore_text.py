@@ -100,7 +100,7 @@ STAGES = {
         ),
     ),
     "line": StageText(
-        label="4 · Scatter from a line",
+        label="4 · Scatter a line",
         title="Shine X-rays on one rough interface",
         lead=(
             "Take the grown line and send a plane wave at it. In the Born "
@@ -164,7 +164,7 @@ STAGES = {
         ),
     ),
     "surface": StageText(
-        label="6 · Lines → surfaces",
+        label="6 · Surfaces",
         title="Real interfaces are 2D, and that makes EW logarithmic",
         lead=(
             "Everything so far lived in a 2D slice (x, z). A real interface is a "
@@ -194,6 +194,37 @@ STAGES = {
             "- The longitudinal scans of Fig. 2 follow too: I ∝ q<sub>z</sub>⁻¹ P(q<sub>z</sub>ω) "
             "gives q<sub>z</sub>⁻³ for the log and q<sub>z</sub><sup>−4.4</sup> for H = 0.7 "
             "(paper: −2.5…−3 and −4…−4.5)."
+        ),
+    ),
+    "salditt": StageText(
+        label="7 · W/Si samples",
+        title="Salditt's W/Si multilayers, assembled from the pieces",
+        lead=(
+            "Everything is now in place to read the paper's log plots. Each sample is "
+            "60 W/Si bilayers with the thicknesses, densities and roughness of "
+            "Table II. The interfaces copy each other with the paper's "
+            "ξ<sub>⊥</sub>(q): Edwards–Wilkinson for the low-pressure samples A, B, D, E, "
+            "and the steep q<sup>−1.37</sup> law for C. The numpy model on this page "
+            "uses only what earlier stages built: Parratt for the specular curve, Eq. (2) "
+            "for the diffuse map. Beside it is a full **BornAgain** DWBA calculation of "
+            "the same stack (precomputed). DWBA adds refraction, Yoneda wings and "
+            "dynamical cusps, which the Born picture leaves out."
+        ),
+        eq=(
+            r"$$R(q_z):\;\text{Bragg peaks at }q_z\approx\sqrt{(2\pi n/d)^2+q_c^2},\;"
+            r"\text{envelope}\propto q_z^{-4}e^{-q_z^2\sigma^2}\qquad "
+            r"I_{\rm diff}:\;\text{sheets of width }2/\xi_\perp(q_\parallel)\propto q_\parallel^{\,z},\;"
+            r"\text{decay}\propto q_\parallel^{-\gamma}$$"
+        ),
+        look=(
+            "- **Specular**: numpy Parratt and BornAgain agree. Compare the first Bragg "
+            "peak with the paper's 84/82/40/70/85 %.\n"
+            "- **Off-specular**: in the plane of incidence q<sub>x</sub> only reaches a few "
+            "10⁻³ Å⁻¹ (stage 4), so the sheets look sharp here. Salditt went out of "
+            "the plane for q<sub>∥</sub> up to 1 Å⁻¹.\n"
+            "- **Power laws**: every exponent from the earlier stages, for each sample, "
+            "beside the paper. The low-pressure samples are EW with log roughness; C is "
+            "different on every count."
         ),
     ),
 }

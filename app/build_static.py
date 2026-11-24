@@ -18,6 +18,7 @@ WEB = ROOT / "web"
 STAGE = WEB / "stage"
 DIST = WEB / "dist"
 REQUIREMENTS = ["numpy", "scipy", "matplotlib", "bokeh", "panel"]
+APP_MODULES = ["main.py", "explain.py", "theme.py", "uikit.py", "explore.py", "explore_text.py"]
 
 
 def _stage() -> None:
@@ -25,9 +26,11 @@ def _stage() -> None:
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     shutil.copy2(WEB / "app.py", STAGE / "app.py")
-    shutil.copy2(ROOT / "app" / "main.py", STAGE / "main.py")
-    shutil.copy2(ROOT / "app" / "explain.py", STAGE / "explain.py")
-    shutil.copy2(ROOT / "app" / "theme.py", STAGE / "theme.py")
+    for name in APP_MODULES:
+        shutil.copy2(ROOT / "app" / name, STAGE / name)
+    data = ROOT / "app" / "data"
+    if data.is_dir():
+        shutil.copytree(data, STAGE / "data")
     pkg = STAGE / "xray_scattering"
     pkg.mkdir()
     shutil.copy2(ROOT / "src" / "xray_scattering" / "__init__.py", pkg / "__init__.py")
@@ -40,9 +43,8 @@ def _stage() -> None:
 
 def _resource_args() -> list[str]:
     files = [
-        STAGE / "main.py",
-        STAGE / "explain.py",
-        STAGE / "theme.py",
+        *(STAGE / name for name in APP_MODULES),
+        *sorted((STAGE / "data").glob("*")),
         STAGE / "xray_scattering" / "__init__.py",
         *sorted((STAGE / "xray_scattering" / "sim").glob("*.py")),
     ]

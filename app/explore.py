@@ -8,6 +8,7 @@ next to theory and the paper's values. Stages build lazily on first visit.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -24,6 +25,8 @@ except ImportError:  # flat layout (panel serve app/main.py, Pyodide)
 
 from xray_scattering.sim import growth as gr
 from xray_scattering.sim import multilayer2d as ml
+from xray_scattering.sim import wsi_salditt as ws
+from xray_scattering.sim.bornagain_fesi import angles_to_q
 from xray_scattering.sim.wsi_salditt import OPTICS
 from xray_scattering.sim.powerlaws import BETA, PAPER_GAMMA_POINTS, fit_slope
 
@@ -766,6 +769,186 @@ def _stage_surface(ledger: Ledger):
     return controls, status, _two_plots(left_plot, right_plot, ("3 1 420px", "2 1 320px"))
 
 
+# --- stage 7: Salditt's samples -------------------------------------------------------
+
+PAPER_BRAGG1 = {"A": 84, "B": 82, "C": 40, "D": 70, "E": 85}
+
+
+def _ba_results():
+    """Precomputed BornAgain results (tools/precompute_wsi_bornagain.py), or {}."""
+    for base in (Path(__file__).resolve().parent / "data", Path("data")):
+        f = base / "wsi_bornagain.npz"
+        if f.is_file():
+            with np.load(f) as z:
+                return {k: z[k] for k in z.files}
+    return {}
+
+
+def _wsi_model(p: ws.WSiParams):
+    """Interface heights, contrasts, xi_perp(q), P(q), sigma for the numpy model of a sample."""
+    layers = p.layers()[::-1]  # bottom-up
+    z0, top, z = [0.0], [], 0.0
+    for lay in layers:
+        z += lay["d"]
+        z0.append(z)
+    names = [lay["name"].split()[0] for lay in layers]  # "SiO2 cap" -> "SiO2"
+    delta = {"Si": OPTICS["Si"]["delta"], "W": OPTICS["W"]["delta"], "vacuum": 0.0,
+             "substrate": OPTICS["Si substrate"]["delta"]}
+    for lay in layers:
+        if lay["name"].startswith("SiO2"):
+            delta["SiO2"] = lay["delta"]
+    top = names + ["vacuum"]
+    dr = [delta[a] - delta["substrate" if k == 0 else top[k - 1]] for k, a in enumerate(top)]
+    v = ws.PAPER_VALUES[p.sample]
+
+    def xi_fn(q):
+        q = np.maximum(np.abs(q), 1e-5)
+        return ws.xi_perp(p, 1.0) * q ** -(2.0 if "nu" in v else v["power"])
+
+    xi = v["xi"]
+    if v["hurst"] >= 0.5:
+        P_fn = lambda q: (1 + (np.abs(q) * xi) ** 2) ** (-(1 + v["hurst"]))  # noqa: E731
+    else:  # logarithmic: q^-2 above 1/xi
+        P_fn = lambda q: 1.0 / (q**2 + xi**-2)  # noqa: E731
+    sigma = 0.5 * (v["sig_si"] + v["sig_w"])
+    return np.array(z0), dr, xi_fn, P_fn, sigma
+
+
+def _stage_salditt(ledger: Ledger):
+    sample = pn.widgets.Select(
+        name="Sample", options={f"{k} · {ws.DEPOSITION[k]}": k for k in ws.SAMPLES}, value="A"
+    )
+    view = pn.widgets.RadioButtonGroup(name="View", options=["Specular", "Off-specular map", "Power laws"],
+                                       value="Specular")
+    widgets = [sample, view]
+    main_plot = _mpl()
+    table = pn.pane.HTML(sizing_mode="stretch_width", stylesheets=[TABLE_CSS])
+    status = _md("")
+    ba_data = _ba_results()
+
+    def summary_rows():
+        rows = []
+        for s in ws.SAMPLES:
+            p = ws.WSiParams(sample=s)
+            z0, dr, xi_fn, P_fn, sigma = _wsi_model(p)
+            qz = np.linspace(0.02, 0.45, 600)
+            qx = np.geomspace(2e-3, 0.4, 40)
+            order = 1 if s == "C" else 2
+            S = ml.ensemble_sheets(z0, dr, qx, qz, xi_fn, ABSORB)
+            fw = ml.sheet_widths_smooth(qx, qz, S, p.period, order)
+            zz, _, _ = ml.sheet_exponent(qx, fw, p.period)
+            qs = np.linspace(0.01, 0.4, 3000)
+            R = ml.parratt(qs, p.layers(), p.substrate_layer())
+            q1 = 2 * np.pi / p.period
+            m = (qs > q1) & (qs < 1.4 * q1)
+            v = ws.PAPER_VALUES[s]
+            q2 = 4 * np.pi / p.period
+            if v["hurst"] >= 0.5:
+                g_model, n_long = f"{2 + 2 * v['hurst']:.1f} (H = {v['hurst']:g})", f"{3 + 2 * v['hurst']:.1f}"
+            else:
+                g = 2 - (q2 * sigma) ** 2 / 2
+                g_model, n_long = f"{g:.2f} (log, σ = {sigma:g} Å)", f"≈ {1 + g:.1f}"
+            pg = PAPER_GAMMA_POINTS.get(s)
+            rows.append(
+                f"<tr><td><b>{s}</b></td><td>{R[m].max() * 100:.0f} % / {PAPER_BRAGG1[s]} %</td>"
+                f"<td>{zz:.2f} / {'1.37' if s == 'C' else ('2 ± 0.2' if s != 'B' else 'not evaluated')}</td>"
+                f"<td>{g_model} / {pg['gamma'] if pg else 'H = 0.7'}</td>"
+                f"<td>{n_long} / {'4–4.5' if s == 'C' else ('2.5–3' if s == 'A' else '—')}</td>"
+                f"<td>{v['xi']:g} Å</td></tr>"
+            )
+        return (
+            "<table class='cs-table'><thead><tr><th>Sample</th><th>1st Bragg peak, model / paper</th>"
+            "<th>Sheet z, model / paper</th><th>γ, model / paper</th><th>Long. diffuse n, model / paper</th>"
+            "<th>ξ (paper)</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        )
+
+    cache = {}
+
+    def refresh():
+        t0 = time.perf_counter()
+        s = sample.value
+        p = ws.WSiParams(sample=s)
+        z0, dr, xi_fn, P_fn, sigma = _wsi_model(p)
+        have_ba = f"{s}_R" in ba_data
+        table.visible = view.value == "Power laws"
+        main_plot.visible = not table.visible
+
+        if view.value == "Specular":
+            qs = np.linspace(0.01, 0.85, 1500)
+            R = ml.parratt(qs, p.layers(), p.substrate_layer())
+            fig, ax = plt.subplots(figsize=(7.4, 3.9))
+            ax.semilogy(qs, R, color="#2563eb", lw=1.1, label="numpy Parratt + Névot–Croce")
+            if have_ba:
+                ax.semilogy(ba_data[f"{s}_qz"], ba_data[f"{s}_R"], "--", color="#dc2626", lw=1,
+                            label="BornAgain (precomputed)")
+            qc = ml.q_c(float(np.average([OPTICS["Si"]["delta"], OPTICS["W"]["delta"]],
+                                         weights=[p.layers()[1]["d"], p.layers()[0]["d"]])))
+            env = (qc / (2 * qs)) ** 4 * np.exp(-(qs**2) * sigma**2)
+            # the Fresnel law describes the average film: anchor it between Bragg peaks
+            mid = (qs > 2.3 * np.pi / p.period) & (qs < 3.7 * np.pi / p.period)
+            scale = np.median(R[mid] / env[mid])
+            ax.semilogy(qs, env * scale, ":", color="#18181b", lw=1.2,
+                        label=f"∝ q_z⁻⁴ e^(−q_z²σ²) between peaks, σ = {sigma:g} Å")
+            for n in range(1, 15):
+                ax.axvline(2 * np.pi * n / p.period, color="#e4e4e7", lw=0.6, zorder=0)
+            ax.set_ylim(1e-9, 2)
+            ax.set_xlabel("q_z (Å⁻¹)")
+            ax.set_ylabel("R")
+            ax.set_title(f"Sample {s}: {ws.stack_label(p)} (compare Salditt Fig. 1)", fontsize=9)
+            ax.legend(fontsize=7, loc="upper right")
+        elif view.value == "Off-specular map":
+            fig, axs = plt.subplots(1, 2, figsize=(7.4, 3.9), sharey=True)
+            qx = np.linspace(-0.003, 0.003, 121)
+            qz = np.linspace(0.01, 0.42, 420)
+            Sm = ml.ensemble_sheets(z0, dr, qx, qz, xi_fn, ABSORB)
+            I = P_fn(qx)[None, :] * Sm / qz[:, None] ** 2  # Eq. (2): small-roughness, no Debye-Waller
+            Z = np.log10(np.maximum(I, 1e-300))
+            vmax = np.percentile(Z, 99.5)
+            axs[0].pcolormesh(qx, qz, Z, shading="auto", cmap="magma", vmin=vmax - 6, vmax=vmax)
+            axs[0].set_title("numpy: Born, Eq. (2)", fontsize=9)
+            if have_ba:
+                QX, QZ = angles_to_q(ba_data[f"{s}_ai"], ba_data[f"{s}_af"])
+                Ib = np.log10(np.maximum(ba_data[f"{s}_I"], 1e-30))
+                vb = np.percentile(Ib, 99.5)
+                axs[1].pcolormesh(QX, QZ, Ib, shading="auto", cmap="magma", vmin=vb - 6, vmax=vb)
+                axs[1].set_title("BornAgain: DWBA (precomputed)", fontsize=9)
+            else:
+                axs[1].text(0.5, 0.5, "run tools/precompute_wsi_bornagain.py", ha="center",
+                            transform=axs[1].transAxes, fontsize=8)
+            for a in axs:
+                a.set_xlim(-0.003, 0.003)
+                a.set_xticks([-0.002, 0, 0.002])
+                a.set_ylim(0.01, 0.42)
+                a.set_xlabel("q_x (Å⁻¹)")
+                a.grid(False)
+            axs[0].set_ylabel("q_z (Å⁻¹)")
+        else:
+            if "table" not in cache:
+                cache["table"] = summary_rows()
+            table.object = cache["table"] + (
+                "<p class='cs-desc'>Model γ uses the reflectivity σ (Table II). Salditt reads "
+                "γ with a larger σ (7 Å for A and D), arguing that roughness accumulates "
+                "toward the top ten bilayers the diffuse scan probes (Sec. V).</p>"
+            )
+            fig = None
+        if fig is not None:
+            fig.tight_layout()
+            main_plot.object = fig
+            plt.close(fig)
+
+        v = ws.PAPER_VALUES[s]
+        status.object = (
+            f"Sample {s}: {ws.DEPOSITION[s]} · σ_Si {v['sig_si']:g} Å, σ_W {v['sig_w']:g} Å · "
+            f"ξ {v['xi']:g} Å · ξ⊥(0.01 Å⁻¹) = {ws.xi_perp(p, 0.01):.0f} Å · "
+            f"{'BornAgain data loaded' if have_ba else 'no BornAgain data'} · {time.perf_counter() - t0:.2f} s"
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(pn.Column(sample, width=320), pn.Column(view, width=380), sizing_mode="stretch_width")
+    return controls, status, pn.Column(main_plot, table, sizing_mode="stretch_width")
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -794,6 +977,7 @@ BUILDERS = {
     "line": _stage_line,
     "sheets": _stage_sheets,
     "surface": _stage_surface,
+    "salditt": _stage_salditt,
 }
 
 
