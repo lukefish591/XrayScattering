@@ -1007,7 +1007,8 @@ def explore_tab():
     labels = [STAGES[k].label for k in keys]
     ledger = Ledger()
     strip = pn.widgets.RadioButtonGroup(
-        options=labels, value=labels[0], button_type="default", sizing_mode="stretch_width"
+        options=labels, value=labels[0], button_type="default", sizing_mode="stretch_width",
+        stylesheets=[".bk-btn-group { flex-wrap: wrap; row-gap: 4px; } .bk-btn { flex: 1 0 auto; }"],
     )
     prev_b = pn.widgets.Button(name="← previous", width=110)
     next_b = pn.widgets.Button(name="next →", width=110, button_type="primary")
