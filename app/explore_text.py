@@ -99,4 +99,36 @@ STAGES = {
             "(paper: 1.37, KPZ in 1D: 3/2)."
         ),
     ),
+    "line": StageText(
+        label="4 · Scatter from a line",
+        title="Shine X-rays on one rough interface",
+        lead=(
+            "Take the grown line and send a plane wave at it. In the Born "
+            "approximation each piece of the interface scatters with a phase "
+            "q·r, and the detector adds them up: the amplitude is a Fourier transform "
+            "of e<sup>iq<sub>z</sub>h(x)</sup>. Averaging over many samples splits the "
+            "intensity in two. The **specular** part is the beam reflected as if by a "
+            "flat mirror, at q<sub>x</sub> = 0. It falls as q<sub>z</sub>⁻⁴ (a sharp step "
+            "in density) times the Debye–Waller factor e<sup>−q<sub>z</sub>²σ²</sup>. "
+            "The **diffuse** part spreads out in q<sub>x</sub>, and for small "
+            "q<sub>z</sub>σ it is just the roughness spectrum P(q<sub>x</sub>) from stage 2."
+        ),
+        eq=(
+            r"$$I(q_x,q_z)\propto\frac{1}{q_z^{2}}\Big|\int dx\,"
+            r"e^{iq_z h(x)}e^{-iq_x x}\Big|^{2},\qquad "
+            r"R\simeq\Big(\frac{q_c}{2q_z}\Big)^{4}e^{-q_z^{2}\sigma^{2}},\qquad "
+            r"I_{\rm diff}\simeq e^{-q_z^{2}\sigma^{2}}\,P(q_x)$$"
+        ),
+        look=(
+            "- **Specular**: the dots (from the simulated line) follow q<sub>z</sub>⁻⁴ until "
+            "q<sub>z</sub>σ ~ 1, then drop. This is the decay of Salditt's Fig. 1.\n"
+            "- Tick **refraction**: below q<sub>c</sub> the Born result blows up while the "
+            "exact (Parratt) curve flattens to total reflection, R = 1.\n"
+            "- **Transverse cut**: the diffuse intensity traces P(q<sub>x</sub>) ∝ q<sub>x</sub>⁻²; "
+            "raise q<sub>z</sub> and it departs from the PSD as q<sub>z</sub>σ grows.\n"
+            "- The dashed curves on the map show the in-plane reach, "
+            "|q<sub>x</sub>| < q<sub>z</sub>²/2k. Salditt rotated the detector out of the "
+            "plane to reach q<sub>∥</sub> up to 1 Å⁻¹."
+        ),
+    ),
 }

@@ -23,6 +23,8 @@ except ImportError:  # flat layout (panel serve app/main.py, Pyodide)
     from uikit import debounced, in_pyodide
 
 from xray_scattering.sim import growth as gr
+from xray_scattering.sim import multilayer2d as ml
+from xray_scattering.sim.wsi_salditt import OPTICS
 from xray_scattering.sim.powerlaws import BETA, fit_slope
 
 SI_COLOR = "#93c5fd"
@@ -58,6 +60,8 @@ class Ledger:
         ("beta", "Growth: w ∝ t<sup>β</sup>", "½ RD · ¼ EW · ⅜ Mullins · ⅓ KPZ", "—"),
         ("psd", "Spectrum: P ∝ q<sup>−n</sup>", "n = 2 EW · 4 Mullins", "P = 1/(2νq²), Eq. 3"),
         ("z_growth", "Lateral ξ ∝ t<sup>1/z</sup>", "z = 2 EW · 4 Mullins", "z = 2 (A, D, E)"),
+        ("fresnel", "Specular: R ∝ q<sub>z</sub><sup>−n</sup>", "n = 4 (× e<sup>−q<sub>z</sub>²σ²</sup>)", "Fig. 1: q<sub>z</sub>⁻⁴ decay with roughness"),
+        ("diff_line", "Diffuse: I ∝ q<sub>x</sub><sup>−n</sup> (line)", "n = 2: copies P(q) of EW in 1D", "—"),
         ("z_rep", "Vertical ξ<sub>⊥</sub> ∝ q<sup>−z</sup>", "z = 2 EW · 3/2 KPZ (1D)", "2 ± 0.2 (A, D, E) · 1.37 (C)"),
     ]
 
@@ -407,6 +411,122 @@ def _stage_stack(ledger: Ledger):
     return controls, status, _two_plots(tem_plot, xi_plot)
 
 
+# --- stage 4: one line --------------------------------------------------------------
+
+
+def _qmap_axes(ax, qx, qz, I, title):
+    shown = (qx >= -0.3) & (qx <= 0.3)
+    Z = np.log10(np.maximum(I[:, shown], 1e-12))
+    vmax = np.nanpercentile(Z, 99.5)
+    ax.pcolormesh(qx[shown], qz, Z, shading="auto", cmap="magma", vmin=vmax - 5, vmax=vmax)
+    lim = ml.in_plane_limit(qz)
+    ax.plot(lim, qz, "--", color="#e4e4e7", lw=0.8)
+    ax.plot(-lim, qz, "--", color="#e4e4e7", lw=0.8)
+    ax.set_xlabel("q_x (Å⁻¹)")
+    ax.set_ylabel("q_z (Å⁻¹)")
+    ax.set_title(title, fontsize=9)
+    ax.grid(False)
+
+
+def _stage_line(ledger: Ledger):
+    mat = pn.widgets.Select(name="Material below", options=["Si", "W"], value="W")
+    T = pn.widgets.DiscreteSlider(name="Grown thickness (Å)", options=[100, 300, 1000, 3000, 10000], value=3000)
+    nu = pn.widgets.FloatSlider(name="ν, relaxation (Å)", start=1.0, end=40.0, step=0.5, value=8.4)
+    scan = pn.widgets.RadioButtonGroup(name="Scan", options=["Specular", "Transverse cut"], value="Specular")
+    qz_cut = pn.widgets.FloatSlider(name="q_z of the cut (Å⁻¹)", start=0.05, end=0.6, step=0.01, value=0.15)
+    refr = pn.widgets.Checkbox(name="refraction (exact Parratt)", value=True)
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000, width=90)
+    widgets = [mat, T, nu, scan, qz_cut, refr, seed]
+    map_plot, scan_plot = _mpl(), _mpl()
+    status = _md("")
+
+    def refresh():
+        t0 = time.perf_counter()
+        p = gr.GrowthParams(nu=float(nu.value), D=4.0, N=1024, dx=4.0, seed=int(seed.value), n_real=12)
+        run = gr.grow(p, [float(T.value)])
+        h = run.h[0]
+        sigma = float(h.std())
+        qz = np.linspace(0.01, 0.7, 140)
+        qx, qz, I_spec, I_diff = ml.born_map(h[None], [1.0], qz, p.dx)
+        delta = OPTICS[mat.value]["delta"]
+        beta = OPTICS[mat.value]["beta"]
+        qc = ml.q_c(delta)
+
+        fig, ax = plt.subplots(figsize=(5.0, 4.0))
+        _qmap_axes(ax, qx, qz, I_diff, "Diffuse intensity, log₁₀ (dashed: in-plane reach)")
+        ax.axvline(0, color="#38bdf8", lw=1.5)
+        ax.text(0.005, qz[-1] * 0.96, "specular rod", color="#38bdf8", fontsize=7, va="top")
+        if scan.value == "Transverse cut":
+            ax.axhline(float(qz_cut.value), color="#22c55e", lw=1)
+        fig.tight_layout()
+        map_plot.object = fig
+        plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(4.8, 4.0))
+        if scan.value == "Specular":
+            qs = np.geomspace(0.01, 0.7, 300)
+            damp = ml.specular_ratio(h[None], [1.0], qs, p.dx)
+            # |<e^{i q_z h}>|^2 has a floor ~ (independent patches)^-1 = xi / (L * n_real)
+            xi_l = gr.correlation_length(h, p.dx)
+            floor = max(xi_l, p.dx) / (p.N * p.dx * p.n_real)
+            good = damp > 10 * floor
+            R_sim = ml.fresnel_born(qs, delta) * damp
+            ax.loglog(qs[good][::6], R_sim[good][::6], "o", ms=3, color="#18181b", label="Born, simulated line")
+            ax.loglog(qs, ml.fresnel_born(qs, delta), "--", color="#a1a1aa", lw=1, label="(q_c/2q_z)⁴, flat")
+            ax.loglog(qs, ml.fresnel_born(qs, delta) * np.exp(-qs**2 * sigma**2), color="#2563eb", lw=1.2,
+                      label=f"× e^(−q_z²σ²), σ = {sigma:.1f} Å")
+            if refr.value:
+                sub = dict(delta=delta, beta=beta, sigma=sigma)
+                ax.loglog(qs, ml.parratt(qs, [], sub), color="#dc2626", lw=1.2, label="exact (Parratt + Névot–Croce)")
+            ax.axvline(qc, color="#a1a1aa", lw=1, ls=":")
+            ax.text(qc * 1.05, 2e-9, "q_c", fontsize=7, color="#71717a")
+            # power law of the specular once the line's own Debye-Waller factor is divided out
+            m = good & (qs >= 1.5 * qc)
+            n, _ = fit_slope(qs[m], R_sim[m] * np.exp(qs[m] ** 2 * sigma**2))
+            if np.isfinite(n):
+                ledger.set("fresnel", f"{-n:.2f}")
+                ax.set_title(f"R · e^(+q_z²σ²) falls as q_z^{n:.2f}", fontsize=9)
+            ax.set_ylim(1e-10, 5)
+            ax.set_xlabel("q_z (Å⁻¹)")
+            ax.set_ylabel("R")
+        else:
+            iz = int(np.argmin(np.abs(qz - qz_cut.value)))
+            q_, P_ = run.psd(0)
+            pos = qx > 0
+            qb, Ib = gr.log_bin(qx[pos], I_diff[iz, pos], 40)
+            ax.loglog(qb, Ib, "o", ms=3, color="#18181b", label=f"diffuse at q_z = {qz[iz]:.2f}")
+            dw = np.exp(-qz[iz] ** 2 * sigma**2)
+            ax.loglog(q_, dw * P_, color="#2563eb", lw=1, alpha=0.6, label="e^(−q_z²σ²) P(q_x)  (stage 2)")
+            n, A = fit_slope(qb, Ib, 0.02, 0.3)
+            if np.isfinite(n):
+                ax.loglog(qb[(qb >= 0.02) & (qb <= 0.3)], A * qb[(qb >= 0.02) & (qb <= 0.3)] ** n,
+                          color="#dc2626", lw=2, label=f"fit slope {n:.2f}")
+                ledger.set("diff_line", f"{-n:.2f} (q_zσ = {qz[iz] * sigma:.1f})")
+            ax.set_xlabel("q_x (Å⁻¹)")
+            ax.set_ylabel("I_diff (arb.)")
+            ax.set_title(f"q_zσ = {qz[iz] * sigma:.2f}", fontsize=9)
+        ax.legend(fontsize=7, loc="lower left")
+        fig.tight_layout()
+        scan_plot.object = fig
+        plt.close(fig)
+
+        qz_cut.visible = scan.value == "Transverse cut"
+        refr.visible = scan.value == "Specular"
+        status.object = (
+            f"Vacuum above {mat.value}, q_c = {qc:.3f} Å⁻¹ (Cu Kα) · σ = {sigma:.1f} Å · "
+            f"{p.n_real} lines of {p.N * p.dx:.0f} Å · {time.perf_counter() - t0:.2f} s"
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(
+        pn.Column(mat, T, nu, seed, width=260),
+        pn.Column(scan, qz_cut, refr, width=300),
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(map_plot, scan_plot, ("1 1 360px", "1 1 340px"))
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -432,6 +552,7 @@ BUILDERS = {
     "grow": _stage_grow,
     "spectrum": _stage_spectrum,
     "stack": _stage_stack,
+    "line": _stage_line,
 }
 
 
