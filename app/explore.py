@@ -559,12 +559,12 @@ def _stage_sheets(ledger: Ledger):
         d_si, d_w, nsi, nw, lam, D = STACK_PRESETS[preset.value]
         kpz = lam > 0
         sp = gr.StackParams(d_si=d_si, d_w=d_w, nu_si=nsi, nu_w=nw, lam=lam, D=D,
-                            n_bilayers=16 if kpz else 30, N=256 if kpz else 512, dx=4.0,
-                            seed=int(seed.value), n_real=2 if kpz else 6)
+                            n_bilayers=16 if kpz else 30, N=256 if (kpz or in_pyodide()) else 512, dx=4.0,
+                            seed=int(seed.value), n_real=2 if kpz else (3 if in_pyodide() else 6))
         st = gr.grow_stack(sp)
         z = st.z0[:, None, None] + st.h
         dr = _contrasts(st.top)
-        qz = np.linspace(0.02, 0.45, 360)
+        qz = np.linspace(0.02, 0.45, 240 if in_pyodide() else 360)
         qx, qz, _, I_one = ml.born_map(z, dr, qz, sp.dx, absorb=ABSORB)
         sigma = float(st.h[-1].std())
 
