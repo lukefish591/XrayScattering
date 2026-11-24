@@ -125,13 +125,143 @@ def sheet_fwhm(qz, I_col, q_center: float, half_window: float):
     return float(cross(hi - 1, hi) - cross(lo, lo + 1))
 
 
-def sheet_widths(qx, qz, I_diff, period: float, order: int = 2):
-    """FWHM in q_z of Bragg sheet `order` for each q_x > 0."""
+def sheet_widths(qx, qz, I_diff, period: float, order: int = 2, nbins: int = 30):
+    """FWHM in q_z of Bragg sheet `order`, from Lorentzian fits in log-spaced q_x bins.
+
+    An exponential cross-correlation exp(-|z_i - z_j| / xi_perp) makes each sheet a
+    Lorentzian in q_z with FWHM 2 / xi_perp (plus absorption and finite size).
+    Columns are averaged within each q_x bin to beat the speckle. Returns
+    (q_x bin centres, FWHM); NaN where the fit fails or the sheet fills the zone.
+    """
+    from scipy.optimize import curve_fit
+
     qc = 2 * np.pi * order / period
     win = np.pi / period
+    mz = (qz > qc - win) & (qz < qc + win)
+    q, y_all = qz[mz], I_diff[mz]
     pos = qx > 0
-    fw = np.array([sheet_fwhm(qz, I_diff[:, j], qc, win) for j in np.nonzero(pos)[0]])
-    return qx[pos], fw
+    edges = np.geomspace(qx[pos].min(), qx[pos].max() * 1.0001, nbins + 1)
+
+    def lor(x, B, A, x0, g):
+        return B + A / (1 + ((x - x0) / g) ** 2)
+
+    qb, fw = [], []
+    for a, b in zip(edges[:-1], edges[1:]):
+        cols = np.nonzero(pos & (qx >= a) & (qx < b))[0]
+        if not cols.size:
+            continue
+        y = y_all[:, cols].mean(axis=1)
+        if not np.isfinite(y).all() or y.max() <= 0:
+            continue
+        y = y / y.max()  # O(1) values keep curve_fit's tolerances meaningful
+        B0 = float(min(y[0], y[-1]))
+        try:
+            par, _ = curve_fit(
+                lor, q, y, p0=(B0, y.max() - B0, qc, win / 4),
+                bounds=([0, 0, qc - win / 2, 1e-5], [np.inf, np.inf, qc + win / 2, 4 * win]),
+                maxfev=4000,
+            )
+            g = 2 * par[3]
+            dq = q[1] - q[0]
+            ok = par[1] > 0.5 * max(par[0], 1e-3) and 2 * dq < g < 1.5 * win
+            fw.append(g if ok else np.nan)
+        except Exception:
+            fw.append(np.nan)
+        qb.append(np.sqrt(a * b))
+    return np.array(qb), np.array(fw)
+
+
+def ensemble_sheets(z0, drho, qx, qz, xi_perp, absorb: float = 0.0):
+    """Ensemble-average Bragg-sheet shape from Salditt Eq. (2)-(3), small roughness.
+
+    S(q_x, q_z) = sum_ij drho_i drho_j e^{-i q_z (z_i - z_j)} e^{-|z_i - z_j| / xi_perp(q_x)}
+    with depth attenuation e^{-absorb * depth} on each amplitude. The diffuse
+    intensity is P(q_x) S e^{-q_z^2 sigma^2} / q_z^2; P only scales each q_x column,
+    so the q_z shape (and the sheet width) depends on xi_perp alone.
+    O(K) recursion over the interfaces, ordered by height.
+    """
+    z0 = np.asarray(z0, dtype=float)
+    order = np.argsort(z0)
+    z0, dr = z0[order], np.asarray(drho, dtype=float)[order]
+    att = np.exp(-absorb * (z0.max() - z0))
+    xi = np.asarray(xi_perp(np.asarray(qx, dtype=float)), dtype=float)[None, :]
+    qz = np.asarray(qz, dtype=float)[:, None]
+    tot = np.zeros((qz.shape[0], xi.shape[1]))
+    S = np.zeros_like(tot, dtype=complex)
+    u_prev = None
+    for j in range(len(z0)):
+        u = dr[j] * att[j] * np.exp(-1j * qz * z0[j])
+        if u_prev is not None:
+            S = (S + u_prev) * np.exp(-(z0[j] - z0[j - 1]) / xi)
+            tot += 2 * (S * np.conj(u)).real
+        tot += np.abs(u) ** 2
+        u_prev = u
+    return np.maximum(tot, 0.0)
+
+
+def sheet_widths_smooth(qx, qz, S, period: float, order: int = 2):
+    """Lorentzian FWHM of sheet `order` in each column of a smooth map (no binning)."""
+    from scipy.optimize import curve_fit
+
+    qc = 2 * np.pi * order / period
+    win = np.pi / period
+    mz = (qz > qc - win) & (qz < qc + win)
+    q = qz[mz]
+
+    def lor(x, B, A, x0, g):
+        return B + A / (1 + ((x - x0) / g) ** 2)
+
+    fw = []
+    for j in range(len(qx)):
+        y = S[mz, j]
+        y = y / y.max()
+        try:
+            par, _ = curve_fit(lor, q, y, p0=(min(y[0], y[-1]), 1.0, qc, win / 8),
+                               bounds=([0, 0, qc - win / 2, 1e-5], [np.inf, np.inf, qc + win / 2, 4 * win]),
+                               maxfev=4000)
+            ok = par[1] > 0.5 * max(par[0], 1e-3) and 2 * par[3] < 1.5 * win
+            fw.append(2 * par[3] if ok else np.nan)
+        except Exception:
+            fw.append(np.nan)
+    return np.array(fw)
+
+
+def sheet_exponent(q, fw, period: float | None = None):
+    """Fit FWHM(q) = w0 + a q^z to the contiguous run of good widths from low q.
+
+    w0 is the q-independent minimum width (finite stack, absorption, resolution);
+    Salditt fits a model the same way (Sec. IV, Fig. 6). Widths above half the
+    zone are dropped: there the sheets overlap and stop broadening.
+    Returns z, mask of points used, and the fitted curve parameters (w0, a, z).
+    """
+    from scipy.optimize import curve_fit
+
+    q = np.asarray(q, dtype=float)
+    fw = np.asarray(fw, dtype=float)
+    used = np.zeros(fw.shape, bool)
+    fin = np.nonzero(np.isfinite(fw))[0]
+    if fin.size < 4:
+        return float("nan"), used, None
+    start = fin[0]
+    bad = np.nonzero(~np.isfinite(fw))[0]
+    stop = next((b for b in bad if b > start), len(fw))
+    used[start:stop] = True
+    if period is not None:
+        used &= fw < 0.5 * np.pi / period
+    if used.sum() < 4:
+        return float("nan"), used, None
+
+    def model(x, lw0, la, z):
+        return np.log(np.exp(lw0) + np.exp(la) * x**z)
+
+    w0 = float(np.min(fw[used]))
+    try:
+        par, _ = curve_fit(model, q[used], np.log(fw[used]),
+                           p0=(np.log(w0), np.log(10.0), 2.0),
+                           bounds=([-15, -10, 0.5], [0, 15, 5]), maxfev=5000)
+    except Exception:
+        return float("nan"), used, None
+    return float(par[2]), used, (float(np.exp(par[0])), float(np.exp(par[1])), float(par[2]))
 
 
 def zone_integral(qx, qz, I_diff, period: float, order: int = 2):
@@ -144,6 +274,20 @@ def zone_integral(qx, qz, I_diff, period: float, order: int = 2):
     m = (qz >= lo) & (qz <= hi)
     pos = qx > 0
     return qx[pos], np.trapezoid(I_diff[m][:, pos], qz[m], axis=0)
+
+
+def self_psd(z_list, drho, dx, absorb: float = 0.0):
+    """Contrast- and depth-weighted mean |h_k(q)|^2 of the interfaces (what the zone
+    integral should follow). Returns q > 0, P(q)."""
+    z = np.asarray(z_list, dtype=float)
+    K, R, N = z.shape
+    zm = z.mean(axis=(1, 2))
+    w = (np.asarray(drho) * np.exp(-absorb * (zm.max() - zm))) ** 2
+    H = np.fft.fft(z - z.mean(axis=-1, keepdims=True), axis=-1)
+    P = (np.abs(H) ** 2).mean(axis=1) * dx / N  # [K, N]
+    P = (w[:, None] * P).sum(axis=0) / w.sum()
+    q = 2 * np.pi * np.fft.fftfreq(N, d=dx)
+    return q[q > 0], P[q > 0]
 
 
 # --- Parratt specular ------------------------------------------------------------

@@ -131,4 +131,36 @@ STAGES = {
             "plane to reach q<sub>∥</sub> up to 1 Å⁻¹."
         ),
     ),
+    "sheets": StageText(
+        label="5 · Bragg sheets",
+        title="Scattering from the whole stack: diffuse Bragg sheets",
+        lead=(
+            "Now let the X-rays see every interface of the stage 3 multilayer. Where "
+            "the interfaces copy each other, their diffuse waves add in phase at "
+            "q<sub>z</sub> = 2πn/d, the same condition as the specular Bragg peaks. The "
+            "diffuse intensity collects into horizontal **Bragg sheets**. A sheet is "
+            "only as sharp as the stack is coherent vertically, so its width in "
+            "q<sub>z</sub> is about 2/ξ<sub>⊥</sub>(q<sub>x</sub>). As q<sub>x</sub> grows, ξ<sub>⊥</sub> "
+            "shrinks, the sheets broaden and finally vanish (Salditt Fig. 4). "
+            "Measuring the width against q<sub>x</sub> on a log plot reads off z (Fig. 6)."
+        ),
+        eq=(
+            r"$$S(\mathbf q)\propto\frac{1}{q_z^{2}}\sum_{i,j}\Delta\rho_i\Delta\rho_j\,"
+            r"e^{-iq_z(z_i-z_j)}\,P(q_x)\,e^{-|z_i-z_j|/\xi_\perp(q_x)},\qquad "
+            r"\mathrm{FWHM}(q_x)\approx w_0+\frac{2}{\xi_\perp}\propto q_x^{\,z}$$"
+        ),
+        look=(
+            "- **One sample** is a single simulated stack: speckly, like real data. "
+            "**Ensemble average** is Eq. (2) with the stack's own ξ<sub>⊥</sub>(q), the "
+            "smooth curve the paper fits.\n"
+            "- Grey dots on the width plot come from the speckly map; the line is "
+            "fitted to the ensemble widths. A floor w₀ from absorption and the finite "
+            "stack sets the narrowest sheet.\n"
+            "- **Thermalized**: sheets stay sharp to much higher q<sub>x</sub> "
+            "(conformal roughness), and the width grows more slowly (z ≈ 1.37).\n"
+            "- **Zone integral**: integrate over one Brillouin zone 2π/d. The cross "
+            "terms cancel and what is left follows the interfaces' own spectrum "
+            "(the paper's Sec. V integration method)."
+        ),
+    ),
 }

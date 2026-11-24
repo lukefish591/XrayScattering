@@ -62,6 +62,8 @@ class Ledger:
         ("z_growth", "Lateral ξ ∝ t<sup>1/z</sup>", "z = 2 EW · 4 Mullins", "z = 2 (A, D, E)"),
         ("fresnel", "Specular: R ∝ q<sub>z</sub><sup>−n</sup>", "n = 4 (× e<sup>−q<sub>z</sub>²σ²</sup>)", "Fig. 1: q<sub>z</sub>⁻⁴ decay with roughness"),
         ("diff_line", "Diffuse: I ∝ q<sub>x</sub><sup>−n</sup> (line)", "n = 2: copies P(q) of EW in 1D", "—"),
+        ("z_fwhm", "Bragg-sheet FWHM ∝ q<sup>z</sup>", "z = 2 EW", "Fig. 6: 2 ± 0.2 (A, D, E) · 1.37 (C)"),
+        ("zone", "Zone integral ∝ q<sup>−n</sup> (lines)", "follows mean self-spectrum", "γ = 1.56–2.1 (2D, see stage 6)"),
         ("z_rep", "Vertical ξ<sub>⊥</sub> ∝ q<sup>−z</sup>", "z = 2 EW · 3/2 KPZ (1D)", "2 ± 0.2 (A, D, E) · 1.37 (C)"),
     ]
 
@@ -527,6 +529,123 @@ def _stage_line(ledger: Ledger):
     return controls, status, _two_plots(map_plot, scan_plot, ("1 1 360px", "1 1 340px"))
 
 
+# --- stage 5: Bragg sheets -----------------------------------------------------------
+
+DELTA = {"Si": OPTICS["Si"]["delta"], "W": OPTICS["W"]["delta"], "vacuum": 0.0,
+         "substrate": OPTICS["Si substrate"]["delta"]}
+ABSORB = 0.0011  # Å^-1, Im(q_z) from Salditt Sec. IV
+
+
+def _contrasts(top):
+    return [DELTA[a] - DELTA["substrate" if k == 0 else top[k - 1]] for k, a in enumerate(top)]
+
+
+def _stage_sheets(ledger: Ledger):
+    preset = pn.widgets.Select(name="Preset", options=list(STACK_PRESETS), value=list(STACK_PRESETS)[0])
+    view = pn.widgets.RadioButtonGroup(name="Map", options=["One sample", "Ensemble average"], value="One sample")
+    right = pn.widgets.RadioButtonGroup(name="Plot", options=["Sheet width", "Zone integral"], value="Sheet width")
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000, width=90)
+    widgets = [preset, view, right, seed]
+    map_plot, side_plot = _mpl(), _mpl()
+    status = _md("")
+
+    def refresh():
+        t0 = time.perf_counter()
+        d_si, d_w, nsi, nw, lam, D = STACK_PRESETS[preset.value]
+        kpz = lam > 0
+        sp = gr.StackParams(d_si=d_si, d_w=d_w, nu_si=nsi, nu_w=nw, lam=lam, D=D,
+                            n_bilayers=16 if kpz else 30, N=256 if kpz else 512, dx=4.0,
+                            seed=int(seed.value), n_real=2 if kpz else 6)
+        st = gr.grow_stack(sp)
+        z = st.z0[:, None, None] + st.h
+        dr = _contrasts(st.top)
+        qz = np.linspace(0.02, 0.45, 360)
+        qx, qz, _, I_one = ml.born_map(z, dr, qz, sp.dx, absorb=ABSORB)
+        sigma = float(st.h[-1].std())
+
+        # ensemble average (Eq. 2) with the stack's xi_perp: EW 1/(nu q^2), or the paper's C law
+        if kpz:
+            xi_fn = lambda q: 235.0 * (0.1 / np.maximum(q, 1e-6)) ** 1.37  # noqa: E731
+            order, xi_label = 1, "paper's C law, 235 Å (0.1/q)^1.37"
+        else:
+            xi_fn = lambda q: 1.0 / (sp.nu_mean * np.maximum(q, 1e-6) ** 2)  # noqa: E731
+            order, xi_label = 2, f"EW, 1/(ν̄q²), ν̄ = {sp.nu_mean:.1f} Å"
+        qp, P = ml.self_psd(z, dr, sp.dx, ABSORB)
+        qpb, Pb = gr.log_bin(qp, P, 40)
+        P_of = lambda q: np.exp(np.interp(np.log(np.abs(q) + 1e-9), np.log(qpb), np.log(Pb)))  # noqa: E731
+        qx_e = qx[(qx > 0) & (qx <= 0.4)]
+        S = ml.ensemble_sheets(st.z0, dr, qx_e, qz, xi_fn, ABSORB)
+
+        fig, ax = plt.subplots(figsize=(5.0, 4.0))
+        if view.value == "One sample":
+            _qmap_axes(ax, qx, qz, I_one, "One simulated stack: diffuse, log₁₀")
+        else:
+            I_ens = P_of(qx_e)[None, :] * S * np.exp(-qz[:, None] ** 2 * sigma**2) / qz[:, None] ** 2
+            full = np.concatenate([I_ens[:, ::-1], I_ens], axis=1)
+            _qmap_axes(ax, np.concatenate([-qx_e[::-1], qx_e]), qz, full, "Ensemble average (Eq. 2), log₁₀")
+        ax.set_xlim(-0.15, 0.15)
+        for n in range(1, 5):
+            ax.axhline(2 * np.pi * n / sp.period, color="#e4e4e7", lw=0.5, ls=":")
+        fig.tight_layout()
+        map_plot.object = fig
+        plt.close(fig)
+
+        fig, ax = plt.subplots(figsize=(4.8, 4.0))
+        if right.value == "Sheet width":
+            fw_e = ml.sheet_widths_smooth(qx_e, qz, S, sp.period, order)
+            zfit, used, par = ml.sheet_exponent(qx_e, fw_e, sp.period)
+            qs, fs = ml.sheet_widths(qx, qz, I_one, sp.period, order, nbins=24)
+            ax.loglog(qs, fs, "o", ms=3, color="#a1a1aa", label="one sample (Lorentz fits)")
+            ax.loglog(qx_e, fw_e, "-", color="#18181b", lw=1.2, label=f"ensemble, sheet {'I' * order}")
+            if par is not None:
+                w0, a, zz = par
+                qq = qx_e[used]
+                ax.loglog(qq, w0 + a * qq**zz, color="#dc2626", lw=2.5, alpha=0.7,
+                          label=f"w₀ + a q^z, z = {zz:.2f}")
+                ax.axhline(w0, color="#a1a1aa", lw=1, ls=":")
+                ledger.set("z_fwhm", f"{zz:.2f} ({'thermalized' if kpz else 'EW'})")
+            ax.axhline(np.pi / sp.period, color="#d97706", lw=1, ls="--")
+            ax.text(qx_e[-1], np.pi / sp.period * 1.1, "half a zone: sheets merge", fontsize=7,
+                    color="#d97706", ha="right")
+            ax.set_xlabel("q_x (Å⁻¹)")
+            ax.set_ylabel("sheet FWHM in q_z (Å⁻¹)")
+            ax.set_title(f"Sheet {'I' * order} width (Salditt Fig. 6)", fontsize=9)
+        else:
+            qzone, Z = ml.zone_integral(qx, qz, I_one, sp.period, 2)
+            qb, Zb = gr.log_bin(qzone, Z, 36)
+            ax.loglog(qb, Zb, "o", ms=3, color="#18181b", label="∫ over zone 2 (one sample)")
+            k = np.argmin(np.abs(qpb - 0.03))
+            j = np.argmin(np.abs(qb - 0.03))
+            ax.loglog(qpb, Pb * Zb[j] / Pb[k], color="#2563eb", lw=1.2, label="mean self-spectrum of the interfaces")
+            n, A = fit_slope(qb, Zb, 0.005, 0.1)
+            if np.isfinite(n):
+                m = (qb >= 0.005) & (qb <= 0.1)
+                ax.loglog(qb[m], A * qb[m] ** n, color="#dc2626", lw=2, label=f"fit slope {n:.2f}")
+                ledger.set("zone", f"{-n:.2f} ({'thermalized' if kpz else 'EW'}, 1D)")
+            ax.set_xlabel("q_x (Å⁻¹)")
+            ax.set_ylabel("zone-integrated intensity (arb.)")
+            ax.set_title("Integration method (Salditt Sec. V)", fontsize=9)
+        ax.legend(fontsize=7, loc="lower left" if right.value == "Zone integral" else "lower right")
+        fig.tight_layout()
+        side_plot.object = fig
+        plt.close(fig)
+
+        status.object = (
+            f"[Si {sp.d_si:g} / W {sp.d_w:g} Å] × {sp.n_bilayers}, d = {sp.period:g} Å · "
+            f"absorption Im q_z = {ABSORB} Å⁻¹ · ensemble ξ⊥: {xi_label} · "
+            f"{time.perf_counter() - t0:.2f} s"
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(
+        pn.Column(preset, seed, width=260),
+        pn.Column(view, right, width=300),
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(map_plot, side_plot, ("1 1 360px", "1 1 340px"))
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -553,6 +672,7 @@ BUILDERS = {
     "spectrum": _stage_spectrum,
     "stack": _stage_stack,
     "line": _stage_line,
+    "sheets": _stage_sheets,
 }
 
 
