@@ -72,4 +72,31 @@ STAGES = {
             "Eq. (3). Later stages show that diffuse scattering measures it."
         ),
     ),
+    "stack": StageText(
+        label="3 · Stack layers",
+        title="Growing a multilayer: how much does each interface copy the one below?",
+        lead=(
+            "Now deposit Si, then W, then Si again, sixty times over, exactly as in "
+            "Salditt's sputter chamber. Every buried interface is simply the growth "
+            "front at an earlier time. A bump in one interface is still there after "
+            "the next layer, but it has relaxed by a factor e<sup>−νq²Δt</sup>: short "
+            "wavelengths are forgotten quickly and long ones are copied upward "
+            "(**conformal** roughness). That defines a vertical correlation length "
+            "for each wavelength, ξ<sub>⊥</sub>(q) = 1/(νq²), a power law with exponent "
+            "z = 2. This is Eq. (3) of the paper and the curves in its Fig. 7."
+        ),
+        eq=(
+            r"$$\langle h_i(q)\,h_j^*(q)\rangle \propto P(q)\,e^{-\nu q^{2}|z_i-z_j|}"
+            r"\quad\Rightarrow\quad \xi_\perp(q)=\frac{1}{\nu q^{2}}\propto q^{-z}$$"
+        ),
+        look=(
+            "- **Sample A** has ν<sub>W</sub> = 0: all smoothing happens while Si grows "
+            "(the paper's Fig. 5b result), so the W tops are rougher at short scales.\n"
+            "- Increase ν and the stack decorrelates faster: ξ<sub>⊥</sub> drops.\n"
+            "- **Thermalized (sample C-like)**: at high Ar pressure the adatoms lose "
+            "their energy and the smoothing term vanishes. A KPZ nonlinearity takes "
+            "over, columns form (compare the TEM in Fig. 3c) and z falls below 2 "
+            "(paper: 1.37, KPZ in 1D: 3/2)."
+        ),
+    ),
 }

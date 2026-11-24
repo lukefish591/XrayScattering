@@ -58,6 +58,7 @@ class Ledger:
         ("beta", "Growth: w ∝ t<sup>β</sup>", "½ RD · ¼ EW · ⅜ Mullins · ⅓ KPZ", "—"),
         ("psd", "Spectrum: P ∝ q<sup>−n</sup>", "n = 2 EW · 4 Mullins", "P = 1/(2νq²), Eq. 3"),
         ("z_growth", "Lateral ξ ∝ t<sup>1/z</sup>", "z = 2 EW · 4 Mullins", "z = 2 (A, D, E)"),
+        ("z_rep", "Vertical ξ<sub>⊥</sub> ∝ q<sup>−z</sup>", "z = 2 EW · 3/2 KPZ (1D)", "2 ± 0.2 (A, D, E) · 1.37 (C)"),
     ]
 
     def __init__(self):
@@ -299,6 +300,113 @@ def _stage_spectrum(ledger: Ledger):
     return controls, status, _two_plots(psd_plot, xi_plot)
 
 
+# --- stage 3: multilayer growth ---------------------------------------------------
+
+STACK_PRESETS = {
+    # d_Si, d_W, nu_Si, nu_W, lambda, D  (Salditt Table II and Sec. IV)
+    "Sample A · low Ar (EW)": (68.5, 28.5, 8.4, 0.0, 0.0, 4.0),
+    "Sample D · low Ar (EW)": (37.0, 51.0, 4.0, 3.0, 0.0, 4.0),
+    "Sample E · bias (EW)": (59.0, 21.0, 4.0, 3.0, 0.0, 4.0),
+    "Thermalized · C-like (KPZ)": (43.0, 37.0, 1.0, 1.0, 3.0, 4.0),
+}
+
+
+def _stage_stack(ledger: Ledger):
+    preset = pn.widgets.Select(name="Preset", options=list(STACK_PRESETS), value=list(STACK_PRESETS)[0])
+    nu_si = pn.widgets.FloatSlider(name="ν_Si (Å)", start=0.0, end=20.0, step=0.2, value=8.4)
+    nu_w = pn.widgets.FloatSlider(name="ν_W (Å)", start=0.0, end=20.0, step=0.2, value=0.0)
+    lam = pn.widgets.FloatSlider(name="λ, KPZ", start=0.0, end=4.0, step=0.25, value=0.0)
+    nbl = pn.widgets.IntSlider(name="Bilayers", start=6, end=40, step=2, value=30)
+    exag = pn.widgets.FloatSlider(name="Vertical exaggeration ×", start=1.0, end=10.0, step=0.5, value=3.0)
+    seed = pn.widgets.IntInput(name="seed", value=1, start=0, end=10_000, width=90)
+    widgets = [nu_si, nu_w, lam, nbl, exag, seed]
+    tem_plot, xi_plot = _mpl(), _mpl()
+    status = _md("")
+    geom = {"d_si": 68.5, "d_w": 28.5, "D": 4.0}
+
+    def apply_preset(*_):
+        d_si, d_w, a, b, l, D = STACK_PRESETS[preset.value]
+        geom.update(d_si=d_si, d_w=d_w, D=D)
+        nu_si.value, nu_w.value, lam.value = a, b, l
+        refresh_d()
+
+    def refresh():
+        t0 = time.perf_counter()
+        kpz = lam.value > 0
+        sp = gr.StackParams(
+            d_si=geom["d_si"], d_w=geom["d_w"], nu_si=float(nu_si.value), nu_w=float(nu_w.value),
+            lam=float(lam.value), D=geom["D"], n_bilayers=int(nbl.value) if not kpz else min(int(nbl.value), 16),
+            N=256 if kpz else 512, dx=4.0, seed=int(seed.value), n_real=2 if kpz else 12,
+        )
+        st = gr.grow_stack(sp)
+
+        # TEM-like cross-section of realisation 0: top 8 bilayers, ~800 Å wide
+        x = st.x
+        nshow = min(len(x), int(800 / sp.dx))
+        x = x[:nshow]
+        fig, ax = plt.subplots(figsize=(6.2, 4.0))
+        e = float(exag.value)
+        k0 = max(0, len(st.z0) - 17)
+        z = [st.z0[k] + e * st.h[k, 0, :nshow] for k in range(k0, len(st.z0))]
+        for k in range(len(z) - 1):
+            mat = st.top[k0 + k]
+            ax.fill_between(x, z[k], z[k + 1], color=SI_COLOR if mat == "Si" else W_COLOR,
+                            alpha=0.9 if mat == "W" else 0.6, lw=0)
+        ax.set_xlim(x[0], x[-1])
+        ax.set_ylim(min(zz.min() for zz in z) - 10, z[-1].max() + 20)
+        ax.set_xlabel("x (Å)")
+        ax.set_ylabel("z (Å)")
+        ax.set_title(f"Top 8 bilayers, heights × {e:g} (light: Si, dark: W)", fontsize=9)
+        ax.grid(False)
+        fig.tight_layout()
+        tem_plot.object = fig
+        plt.close(fig)
+
+        q, xi, dz = gr.xi_perp_measured(st)
+        ok = np.isfinite(xi)
+        zfit, A = fit_slope(q[ok], xi[ok]) if ok.sum() >= 3 else (float("nan"), float("nan"))
+        fig, ax = plt.subplots(figsize=(4.6, 4.0))
+        ax.loglog(q[ok], xi[ok], "o", ms=3, color="#18181b", label="ξ⊥(q), sim")
+        qq = np.geomspace(2e-3, 0.5, 100)
+        if sp.nu_mean > 0:
+            ax.loglog(qq, 1 / (sp.nu_mean * qq**2), color="#2563eb", lw=1.2,
+                      label=f"1/(ν̄q²), ν̄ = {sp.nu_mean:.1f} Å")
+        ax.loglog(qq, 235 * (0.1 / qq) ** 1.37, color="#d97706", ls="--", lw=1, label="paper, sample C")
+        if np.isfinite(zfit):
+            ax.loglog(q[ok], A * q[ok] ** zfit, color="#dc2626", lw=2, label=f"fit z = {-zfit:.2f}")
+        ax.axhline(sp.period, color="#a1a1aa", lw=1, ls=":")
+        ax.text(qq[-1], sp.period * 1.15, "one bilayer", ha="right", fontsize=7, color="#71717a")
+        ax.axhline(st.z0[-1], color="#a1a1aa", lw=1, ls=":")
+        ax.text(qq[-1], st.z0[-1] * 1.15, "whole stack", ha="right", fontsize=7, color="#71717a")
+        ax.set_ylim(10, 1e5)
+        ax.set_xlim(qq[0], qq[-1])
+        ax.set_xlabel("q (Å⁻¹)")
+        ax.set_ylabel("ξ⊥, vertical correlation length (Å)")
+        ax.legend(fontsize=7, loc="lower left")
+        fig.tight_layout()
+        xi_plot.object = fig
+        plt.close(fig)
+
+        if np.isfinite(zfit):
+            ledger.set("z_rep", f"{-zfit:.2f} ({'KPZ' if kpz else 'EW'})")
+        status.object = (
+            f"[Si {sp.d_si:g} / W {sp.d_w:g} Å] × {sp.n_bilayers} · top σ = {st.h[-1].std():.1f} Å · "
+            f"ξ⊥ from the replication over one bilayer, top half of the stack · "
+            f"{time.perf_counter() - t0:.2f} s"
+        )
+
+    refresh_d = debounced(refresh)
+    preset.param.watch(apply_preset, "value")
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.Row(
+        pn.Column(preset, nbl, seed, width=260),
+        pn.Column(nu_si, nu_w, lam, exag, width=280),
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(tem_plot, xi_plot)
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -323,6 +431,7 @@ def _wire(widgets, refresh):
 BUILDERS = {
     "grow": _stage_grow,
     "spectrum": _stage_spectrum,
+    "stack": _stage_stack,
 }
 
 
