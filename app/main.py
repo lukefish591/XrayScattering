@@ -33,6 +33,8 @@ import panel as pn
 
 try:
     from app.explain import explain_block, with_explain
+    from app.explore import explore_tab
+    from app.uikit import debounced, in_pyodide
     from app.theme import (
         BANNER_CSS,
         CARD_CSS,
@@ -46,6 +48,8 @@ try:
     )
 except ImportError:  # panel serve app/main.py
     from explain import explain_block, with_explain
+    from explore import explore_tab
+    from uikit import debounced, in_pyodide
     from theme import (
         BANNER_CSS,
         CARD_CSS,
@@ -88,10 +92,6 @@ FOOTER = (
     "Illustrative masters-project toy — **not a Cardsharpener product**, "
     "not measured data, and not your sample."
 )
-
-
-def in_pyodide() -> bool:
-    return sys.platform == "emscripten" or "pyodide" in sys.modules
 
 
 def _sliders():
@@ -190,29 +190,7 @@ def _thin(n: int, *arrs):
     return tuple(a[::step] for a in arrs)
 
 
-def _debounced(fn):
-    """Same 0.18 s debounce as the 2D view; runs immediately in Pyodide."""
-    handle = {"h": None}
-
-    def run(*_a, **_k):
-        if in_pyodide():
-            fn()
-            return
-        try:
-            from tornado.ioloop import IOLoop
-
-            loop = IOLoop.current()
-        except Exception:
-            fn()
-            return
-        if handle["h"] is not None:
-            try:
-                loop.remove_timeout(handle["h"])
-            except Exception:
-                pass
-        handle["h"] = loop.call_later(0.18, fn)
-
-    return run
+_debounced = debounced
 
 
 def _one_d_tab(explain):
@@ -1478,7 +1456,7 @@ def make_app():
         sizing_mode="stretch_width",
         margin=0,
     )
-    tabs = pn.Tabs(
+    lab_tabs = pn.Tabs(
         ("Live view", live_view),
         ("Diagnostic sweep", card("Diagnostic sweep", diag_body, flex="1 1 100%")),
         ("1D surface", one_d_body),
@@ -1486,27 +1464,44 @@ def make_app():
         sizing_mode="stretch_width",
         dynamic=False,
     )
+    tabs = pn.Tabs(
+        ("Explore", explore_tab()),
+        ("Lab", pn.Column(banner, lab_tabs, sizing_mode="stretch_width", margin=0)),
+        sizing_mode="stretch_width",
+        dynamic=False,
+    )
+    explore_note = pn.pane.Markdown(
+        "Each Explore stage keeps its controls beside its plots. "
+        "The surface, lab and BornAgain controls live in the **Lab** tab.",
+        sizing_mode="stretch_width",
+        stylesheets=[MARKDOWN_CSS],
+    )
 
-    # The BornAgain tab has its own parameters: swap them into the sidebar
-    # in place of the surface and lab controls while that tab is open.
-    ba_tab = len(tabs) - 1
-    sidebar_swap = [surface_controls, lab_controls]
+    # Explore stages carry their own controls. In Lab, the BornAgain sub-tab
+    # swaps its parameters into the sidebar in place of the surface and lab controls.
+    ba_tab = len(lab_tabs) - 1
+    lab_sidebar = [show_ex_row, surface_controls, lab_controls]
 
     def _swap_sidebar(*_a, **_k):
-        on_ba = tabs.active == ba_tab and ba_controls is not None
-        for sec in sidebar_swap:
-            sec.visible = not on_ba
+        on_lab = tabs.active == 1
+        on_ba = on_lab and lab_tabs.active == ba_tab and ba_controls is not None
+        explore_note.visible = not on_lab
+        show_ex_row.visible = on_lab
+        for sec in lab_sidebar[1:]:
+            sec.visible = on_lab and not on_ba
         if ba_controls is not None:
             ba_controls.visible = on_ba
 
     tabs.param.watch(_swap_sidebar, "active")
+    lab_tabs.param.watch(_swap_sidebar, "active")
+    _swap_sidebar()
 
     template = pn.template.VanillaTemplate(
         title="X-ray scattering",
         design=Shadcn,
         header=[badge],
-        sidebar=[show_ex_row, surface_controls, lab_controls, *([ba_controls] if ba_controls else [])],
-        main=[banner, tabs, footer],
+        sidebar=[explore_note, show_ex_row, surface_controls, lab_controls, *([ba_controls] if ba_controls else [])],
+        main=[tabs, footer],
         sidebar_width=380,
     )
     return template

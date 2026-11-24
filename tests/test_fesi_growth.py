@@ -70,12 +70,18 @@ def test_bornagain_tab_swaps_sidebar_controls():
 
     app = make_app()
     tabs = next(o for o in app.main if isinstance(o, pn.Tabs))
-    surface, lab, ba = list(app.sidebar)[1:4]
-    assert surface.visible and lab.visible and not ba.visible
-    tabs.active = len(tabs) - 1
+    lab_tabs = next(o for o in tabs[1] if isinstance(o, pn.Tabs))
+    note, _, surface, lab, ba = list(app.sidebar)[:5]
+    # Explore (default): its controls are inline, so the sidebar sections hide
+    assert note.visible and not surface.visible and not lab.visible and not ba.visible
+    tabs.active = 1
+    assert not note.visible and surface.visible and lab.visible and not ba.visible
+    lab_tabs.active = len(lab_tabs) - 1
     assert not surface.visible and not lab.visible and ba.visible
-    tabs.active = 0
+    lab_tabs.active = 0
     assert surface.visible and lab.visible and not ba.visible
+    tabs.active = 0
+    assert not surface.visible and not ba.visible
 
 
 def test_angles_to_q_specular_and_shape():
