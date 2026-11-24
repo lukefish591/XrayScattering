@@ -71,3 +71,15 @@ def test_2d_ew_surface_has_log_height_difference():
     a, b = np.polyfit(np.log(r[m]), g[m], 1)
     resid = g[m] - (a * np.log(r[m]) + b)
     assert a > 0 and np.abs(resid).max() < 0.08 * g[m].max()
+
+
+def test_kpz_with_zero_relaxation_is_floored_not_hung():
+    import time
+
+    sp = gr.StackParams(d_si=43, d_w=37, nu_si=0.0, nu_w=0.0, lam=4.0, n_bilayers=16, N=256, n_real=2)
+    t0 = time.perf_counter()
+    st = gr.grow_stack(sp)
+    assert np.isfinite(st.h).all()
+    assert time.perf_counter() - t0 < 20
+    p = gr.GrowthParams(model="KPZ", nu=0.0, lam=4.0, N=256, n_real=2)
+    assert np.isfinite(gr.grow(p, [500.0]).h).all()

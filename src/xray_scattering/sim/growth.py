@@ -25,11 +25,23 @@ PSD normalisation: sigma^2 = int P(q) dq / 2 pi (1D), int P d^2q / (2 pi)^2 (2D)
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 MODELS = ("random deposition", "Edwards-Wilkinson", "Mullins", "KPZ")
+
+# KPZ on a grid needs some surface tension: with nu -> 0 the (dh/dx)^2 term
+# steepens grid-scale slopes without bound and the explicit step shrinks to
+# nothing. Layers grown with lambda != 0 use nu >= kpz_nu_min(lambda). The
+# 0.6 Å floor was found by trial: stable in < 2 s for lambda 0.5-4 at D = 4,
+# dx = 4 Å, while 0.4-0.5 Å still diverged at lambda = 4. A step cap turns
+# any remaining blow-up into an error instead of a hang.
+KPZ_MAX_STEPS = 60_000
+
+
+def kpz_nu_min(lam: float) -> float:
+    return 0.6 if lam else 0.0
 
 
 @dataclass(frozen=True)
@@ -139,6 +151,9 @@ def grow(p: GrowthParams, times) -> GrowthRun:
     out = np.empty((len(times), p.n_real, p.N))
     t_now = 0.0
     kpz = p.model == "KPZ" and p.lam != 0.0
+    if kpz and p.nu < kpz_nu_min(p.lam):
+        p = replace(p, nu=kpz_nu_min(p.lam))
+        w = p.omega(q)
     for k, t_next in enumerate(times):
         if kpz:
             H = _kpz_advance(H, t_next - t_now, p, q, w, rng)
@@ -168,8 +183,11 @@ def _kpz_advance(H, dt_total, p, q, w, rng):
     grid cell per step: dt <= 0.1 dx / (|lambda| max|dh/dx|).
     """
     keep = np.abs(q) < (2 / 3) * np.abs(q).max()
-    t, dt_max = 0.0, kpz_dt(p)
+    t, dt_max, steps = 0.0, kpz_dt(p), 0
     while t < dt_total - 1e-12:
+        steps += 1
+        if steps > KPZ_MAX_STEPS:
+            raise RuntimeError("KPZ growth became unstable (slopes diverged); increase nu or lower lambda")
         dh = np.fft.ifft(1j * q * H * keep, axis=-1).real
         smax = float(np.abs(dh).max()) + 1e-12
         dt = min(dt_max, 0.1 * p.dx / (abs(p.lam) * smax), dt_total - t)
@@ -246,7 +264,7 @@ def grow_stack(sp: StackParams) -> Stack:
         for mat, d, nu in (("Si", sp.d_si, sp.nu_si), ("W", sp.d_w, sp.nu_w)):
             gp = GrowthParams(
                 model="KPZ" if sp.lam else "Edwards-Wilkinson",
-                nu=nu, lam=sp.lam, p=sp.p, D=sp.D, N=sp.N, dx=sp.dx, n_real=sp.n_real,
+                nu=max(nu, kpz_nu_min(sp.lam)) if sp.lam else nu, lam=sp.lam, p=sp.p, D=sp.D, N=sp.N, dx=sp.dx, n_real=sp.n_real,
             )
             w = gp.omega(q)
             H = _kpz_advance(H, d, gp, q, w, rng) if sp.lam else _linear_step(H, d, gp, w, rng)

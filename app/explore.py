@@ -349,7 +349,13 @@ def _stage_stack(ledger: Ledger):
             lam=float(lam.value), D=geom["D"], n_bilayers=int(nbl.value) if not kpz else min(int(nbl.value), 16),
             N=256 if kpz else 512, dx=4.0, seed=int(seed.value), n_real=2 if kpz else 12,
         )
-        st = gr.grow_stack(sp)
+        try:
+            st = gr.grow_stack(sp)
+        except RuntimeError as err:
+            status.object = f"**Growth failed:** {err}"
+            return
+        nu_floor = gr.kpz_nu_min(sp.lam)
+        floored = kpz and min(sp.nu_si, sp.nu_w) < nu_floor
 
         # TEM-like cross-section of realisation 0: top 8 bilayers, ~800 Å wide
         x = st.x
@@ -403,7 +409,9 @@ def _stage_stack(ledger: Ledger):
         status.object = (
             f"[Si {sp.d_si:g} / W {sp.d_w:g} Å] × {sp.n_bilayers} · top σ = {st.h[-1].std():.1f} Å · "
             f"ξ⊥ from the replication over one bilayer, top half of the stack · "
-            f"{time.perf_counter() - t0:.2f} s"
+            + (f"**KPZ at λ = {sp.lam:g} needs ν ≥ {nu_floor:.2f} Å to stay stable, so smaller ν was raised to it** · "
+               if floored else "")
+            + f"{time.perf_counter() - t0:.2f} s"
         )
 
     refresh_d = debounced(refresh)
