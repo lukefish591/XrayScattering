@@ -227,4 +227,44 @@ STAGES = {
             "different on every count."
         ),
     ),
+    "detector": StageText(
+        label="8 · Detector to q",
+        title="From detector pixels to q: why the map is not a rectangle",
+        lead=(
+            "An area detector records angles, not q. Pixel (column, row) sits at a point "
+            "(L, Δx, Δy) from the sample. That direction, seen from a surface tilted by "
+            "α<sub>i</sub>, gives the exit angle α<sub>f</sub> above the surface and the "
+            "in-plane angle 2θ<sub>f</sub>, and only then q. "
+            "q<sub>z</sub> depends on α<sub>f</sub> alone, but on a flat detector "
+            "α<sub>f</sub> depends on the row *and* the column, because the in-plane "
+            "distance √(L² + Δx²) grows away from the beam column. q<sub>x</sub> depends "
+            "on both angles. So detector rows are only roughly lines of constant "
+            "q<sub>z</sub>, and columns only roughly lines of constant q<sub>∥</sub>. "
+            "The left plot draws the q contours on the detector. The right plot draws the "
+            "detector's rows and columns in (q<sub>∥</sub>, q<sub>z</sub>). "
+            "The frame is a **toy**, laid out like the CuMn image: beam at column 40, "
+            "row 605, specular at row 450. Enter your energy, distance and α<sub>i</sub>."
+        ),
+        eq=(
+            r"$$q_x = k(\cos\alpha_f\cos2\theta_f-\cos\alpha_i),\quad "
+            r"q_y = k\cos\alpha_f\sin2\theta_f,\quad "
+            r"q_z = k(\sin\alpha_f+\sin\alpha_i),\quad "
+            r"q_\parallel=\sqrt{q_x^2+q_y^2}$$"
+            r"$$\sin\alpha_f = \hat u_z,\;\tan2\theta_f=\hat u_y/\hat u_x,\;"
+            r"\hat u = R_y(-\alpha_i)\,\frac{(L,\;\Delta x,\;\Delta y)}{\sqrt{L^2+\Delta x^2+\Delta y^2}}$$"
+        ),
+        look=(
+            "- **q<sub>z</sub> contours bend**: the same row reaches a lower α<sub>f</sub> "
+            "far from the beam column, so q<sub>z</sub> falls slightly along a row. The status "
+            "line gives the spread across the top row.\n"
+            "- **q<sub>x</sub> ≠ 0 everywhere off the specular**: it grows as "
+            "−k(α<sub>f</sub>² − α<sub>i</sub>² + 2θ<sub>f</sub>²)/2. q<sub>∥</sub> is "
+            "mostly q<sub>y</sub>, except near the beam column.\n"
+            "- **Raise α<sub>i</sub>**: the whole grid slides up in q<sub>z</sub>. The specular, "
+            "horizon and Yoneda rows move on the detector; the direct beam doesn't.\n"
+            "- **Shorten L or lower the energy** to widen the q range per pixel, and watch the "
+            "grid in the right plot shear and curve more.\n"
+            "- **Check your distance**: the status line gives the L implied by the specular row."
+        ),
+    ),
 }
