@@ -172,9 +172,9 @@ def synthetic_frame(
     delta: float = 2.45e-5,
     beta: float = 6e-7,
     sigma: float = 6.0,
-    xi: float = 400.0,
-    q_peak: float = 0.01,
-    flux: float = 3e3,
+    xi: float = 150.0,
+    q_peak: float = 0.027,
+    flux: float = 60.0,
     beamstop: tuple[float, float] | None = (28.0, 50.0),
     seed: int = 0,
 ):
@@ -194,12 +194,14 @@ def synthetic_frame(
         kz0 = k * np.sin(al)
         return np.abs(2 * kz0 / (kz0 + kz_medium(al, n, k) + 1e-30)) ** 2
 
-    S = 1 / (1 + (xi * (qpar - q_peak)) ** 2) + 0.5 / (1 + (xi * qpar) ** 2)
-    I = flux * t2(g.alpha_i) * np.where(af > 0, t2(af), 0.0) * np.exp(-(qz**2) * sigma**2) * S
+    S = 1 / (1 + (xi * (qpar - q_peak)) ** 2) + 0.3 / (1 + (2 * xi * qpar) ** 2)
+    qz_spec = 2 * k * np.sin(g.alpha_i)
+    falloff = (qz_spec / np.maximum(qz, 1e-4)) ** 4  # Born-like 1/q_z^4, normalised at the specular
+    I = flux * t2(g.alpha_i) * np.where(af > 0, t2(af), 0.0) * np.exp(-(qz**2) * sigma**2) * falloff * S
     rows, cols = np.mgrid[0 : g.n_rows, 0 : g.n_cols]
     for name, amp in (("direct beam", 3e4), ("specular", 2e4)):
         r0 = special_rows(g)[name]
-        I = I + amp * np.exp(-(((cols - g.beam_col) / 3.0) ** 2 + ((rows - r0) / 4.0) ** 2) / 2)
+        I = I + amp * np.exp(-(((cols - g.beam_col) / 7.0) ** 2 + ((rows - r0) / 5.0) ** 2) / 2)
     I = rng.poisson(I + 0.3).astype(float)
     if beamstop is not None:
         I[:, int(beamstop[0]) : int(beamstop[1]) + 1] *= 1e-3

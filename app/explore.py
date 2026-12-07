@@ -23,6 +23,7 @@ except ImportError:  # flat layout (panel serve app/main.py, Pyodide)
     from theme import CARD_CSS, MARKDOWN_CSS, TABLE_CSS, card
     from uikit import debounced, in_pyodide
 
+from xray_scattering.sim import detector as det
 from xray_scattering.sim import growth as gr
 from xray_scattering.sim import multilayer2d as ml
 from xray_scattering.sim import wsi_salditt as ws
@@ -957,6 +958,162 @@ def _stage_salditt(ledger: Ledger):
     return controls, status, pn.Column(main_plot, table, sizing_mode="stretch_width")
 
 
+# --- stage 8: detector to q -----------------------------------------------------------
+
+# delta, beta at Cu K-alpha (1.5406 Å); scaled by lambda^2 for other energies (rough, ignores edges)
+DET_MATERIALS = {
+    "CuMn (≈ Cu)": (2.45e-5, 5.8e-7),
+    "Si": (OPTICS["Si substrate"]["delta"], OPTICS["Si substrate"]["beta"]),
+    "W": (OPTICS["W"]["delta"], OPTICS["W"]["beta"]),
+}
+QZ_COLOR, QPAR_COLOR, QX_COLOR = "#f8fafc", "#22d3ee", "#a3e635"
+
+
+def _nice_levels(a, n=7):
+    from matplotlib.ticker import MaxNLocator
+
+    lo, hi = np.nanmin(a), np.nanmax(a)
+    lv = MaxNLocator(n).tick_values(lo, hi)
+    return lv[(lv > lo) & (lv < hi)]
+
+
+def _stage_detector(ledger: Ledger):
+    preset = pn.widgets.Select(name="Detector", options=list(det.PRESETS), value="Pilatus 300K")
+    energy = pn.widgets.FloatInput(name="Energy (keV)", value=8.0, step=0.1, start=1.0, end=40.0)
+    dist = pn.widgets.FloatInput(name="Sample–detector L (mm)", value=1527.0, step=10.0, start=50.0)
+    ai = pn.widgets.FloatInput(name="α_i (°)", value=0.5, step=0.02, start=0.0, end=10.0)
+    arm = pn.widgets.FloatInput(name="Detector arm elevation (°)", value=0.0, step=0.1)
+    bcol = pn.widgets.FloatInput(name="Direct-beam column", value=40.0, step=1.0)
+    brow = pn.widgets.FloatInput(name="Direct-beam row", value=605.0, step=1.0)
+    srow = pn.widgets.FloatInput(name="Specular row seen on image", value=450.0, step=1.0)
+    mat = pn.widgets.Select(name="Material (for α_c)", options=list(DET_MATERIALS), value="CuMn (≈ Cu)")
+    xaxis = pn.widgets.RadioButtonGroup(name="Horizontal q", options=["q_∥", "q_y"], value="q_∥")
+    frame = pn.widgets.Checkbox(name="toy intensity behind the contours", value=True)
+    small = pn.widgets.Checkbox(name="overlay small-angle grid (dashed)", value=False)
+    pcol = pn.widgets.IntInput(name="Probe column", value=120, step=5)
+    prow = pn.widgets.IntInput(name="Probe row", value=450, step=5)
+    widgets = [preset, energy, dist, ai, arm, bcol, brow, srow, mat, xaxis, frame, small, pcol, prow]
+    det_plot, q_plot = _mpl(), _mpl()
+    status = _md("")
+    step = 4 if in_pyodide() else 2
+
+    def refresh():
+        t0 = time.perf_counter()
+        g = det.DetectorGeometry(
+            energy_keV=float(energy.value), distance_mm=float(dist.value), alpha_i_deg=float(ai.value),
+            beam_col=float(bcol.value), beam_row=float(brow.value), arm_deg=float(arm.value),
+        ).with_preset(preset.value)
+        d0, b0 = DET_MATERIALS[mat.value]
+        scale = (g.wavelength / 1.5406) ** 2
+        delta, beta = d0 * scale, b0 * scale
+        alpha_c = float(np.sqrt(2 * delta))
+        use_qy = xaxis.value == "q_y"
+        xname = "q_y" if use_qy else "q_∥"
+
+        qx, qy, qz, qpar = det.pixel_q(g)
+        af, tt = det.pixel_angles(g)
+        xq = qy if use_qy else qpar
+        img = det.synthetic_frame(g, delta=delta, beta=beta) if frame.value else None
+
+        # --- A: detector in pixel space
+        fig, ax = plt.subplots(figsize=(4.6, 5.2))
+        if img is not None:
+            ax.imshow(np.log10(np.maximum(img, 0.1)), cmap="magma", origin="upper", vmin=-1, vmax=4.3,
+                      extent=(-0.5, g.n_cols - 0.5, g.n_rows - 0.5, -0.5), interpolation="nearest")
+        else:
+            ax.set_facecolor("#18181b")
+        sl = (slice(None, None, step), slice(None, None, step))
+        R, C = np.mgrid[0 : g.n_rows : step, 0 : g.n_cols : step]
+        for arr, color, lw in ((qz, QZ_COLOR, 0.9), (xq, QPAR_COLOR, 0.9), (qx, QX_COLOR, 0.5)):
+            a = arr[sl]
+            cs = ax.contour(C, R, a, levels=_nice_levels(a), colors=color, linewidths=lw)
+            ax.clabel(cs, fontsize=6, fmt=lambda v: f"{v:.3g}")
+        afs = af[sl]
+        for lvl, label, ls in ((0.0, "horizon", ":"), (alpha_c, "Yoneda", "--")):
+            if afs.min() < lvl < afs.max():
+                ax.contour(C, R, afs, levels=[lvl], colors="#fb923c", linewidths=1, linestyles=ls)
+        rows = det.special_rows(g, alpha_c)
+        for name, mk in (("direct beam", "x"), ("specular", "o")):
+            ax.plot(g.beam_col, rows[name], mk, mfc="none", color="#ef4444", ms=8, mew=1.5)
+        ax.plot(float(pcol.value), float(prow.value), "+", color="#facc15", ms=12, mew=2)
+        ax.axhline(float(srow.value), color="#ef4444", lw=0.6, ls=(0, (2, 4)), xmax=0.12)
+        ax.set_xlim(-0.5, g.n_cols - 0.5)
+        ax.set_ylim(g.n_rows - 0.5, -0.5)
+        ax.set_xlabel("column")
+        ax.set_ylabel("row")
+        ax.set_title(f"Detector: q_z (white), {xname} (cyan), q_x (green) in Å⁻¹\n"
+                     "orange: horizon (dotted), Yoneda (dashed)", fontsize=8)
+        fig.tight_layout()
+        det_plot.object = fig
+        plt.close(fig)
+
+        # --- B: detector rows and columns in (x, q_z)
+        fig, ax = plt.subplots(figsize=(4.6, 5.2))
+        xe = np.linspace(xq.min(), xq.max(), 160)
+        ze = np.linspace(qz.min(), qz.max(), 200)
+        if img is not None:
+            S, N = det.remap_to_q(img, g, xe, ze, "qy" if use_qy else "qpar")
+            with np.errstate(invalid="ignore", divide="ignore"):
+                M = np.where(N > 0, S / N, np.nan)
+            ax.pcolormesh(xe, ze, np.log10(np.maximum(M, 0.1)), cmap="magma", vmin=-1, vmax=4.3, shading="flat")
+        else:
+            ax.set_facecolor("#18181b")
+        sa = det.small_angle_q(g) if small.value else None
+        if sa is not None:
+            sx = sa[1] if use_qy else np.hypot(sa[0], sa[1])
+        n_lines = 12
+        for r in np.linspace(0, g.n_rows - 1, n_lines).astype(int):
+            ax.plot(xq[r], qz[r], color=QZ_COLOR, lw=0.7)
+            if sa is not None:
+                ax.plot(sx[r], sa[2][r], color=QZ_COLOR, lw=0.7, ls="--")
+        for c in np.linspace(0, g.n_cols - 1, n_lines).astype(int):
+            ax.plot(xq[:, c], qz[:, c], color=QPAR_COLOR, lw=0.7)
+            if sa is not None:
+                ax.plot(sx[:, c], sa[2][:, c], color=QPAR_COLOR, lw=0.7, ls="--")
+        for c, r, color in ((0, 0, "#f472b6"), (g.n_cols - 1, 0, "#f472b6")):
+            ax.plot(xq[r, c], qz[r, c], "s", color=color, ms=4)
+        k = g.k
+        ax.axhline(k * np.sin(g.alpha_i), color="#fb923c", lw=1, ls=":")
+        ax.axhline(k * (np.sin(alpha_c) + np.sin(g.alpha_i)), color="#fb923c", lw=1, ls="--")
+        pq = det.pixel_q(g, float(pcol.value), float(prow.value))
+        ax.plot(pq[1] if use_qy else pq[3], pq[2], "+", color="#facc15", ms=12, mew=2)
+        ax.set_xlabel(f"{xname} (Å⁻¹)")
+        ax.set_ylabel("q_z (Å⁻¹)")
+        ax.set_title(f"Same detector in ({xname}, q_z): every {g.n_rows // (n_lines - 1)}th row (white),\n"
+                     f"column (cyan); pink squares = top corners", fontsize=8)
+        ax.grid(False)
+        fig.tight_layout()
+        q_plot.object = fig
+        plt.close(fig)
+
+        paf, ptt = det.pixel_angles(g, float(pcol.value), float(prow.value))
+        top = qz[0]
+        L_spec = det.distance_from_specular(g.beam_row, float(srow.value), g.alpha_i_deg, g.pixel_mm) \
+            if g.alpha_i_deg > 0 else float("nan")
+        status.object = (
+            f"λ = {g.wavelength:.4f} Å, k = {k:.3f} Å⁻¹, α_c = {np.degrees(alpha_c):.3f}° ({mat.value}) · "
+            f"**probe** ({int(pcol.value)}, {int(prow.value)}): α_f = {np.degrees(paf):.3f}°, "
+            f"2θ_f = {np.degrees(ptt):.3f}°,<br>q = ({pq[0]:.2e}, {pq[1]:.4f}, {pq[2]:.4f}) Å⁻¹, "
+            f"q_∥ = {pq[3]:.4f} Å⁻¹<br>"
+            f"Top row: q_z from {top.min():.4f} to {top.max():.4f} Å⁻¹ "
+            f"(spread {100 * (top.max() - top.min()) / top.mean():.2f} %) · "
+            f"max |q_x| = {np.abs(qx).max():.2e} vs max |q_y| = {np.abs(qy).max():.3f} Å⁻¹<br>"
+            f"specular row {srow.value:g} implies L = {L_spec:.0f} mm (entered {g.distance_mm:.0f}) · "
+            f"{time.perf_counter() - t0:.2f} s"
+        )
+
+    _wire(widgets, refresh)
+    refresh()
+    controls = pn.FlexBox(
+        pn.Column(preset, energy, dist, ai, arm, width=210),
+        pn.Column(bcol, brow, srow, mat, width=210),
+        pn.Column(xaxis, frame, small, pcol, prow, width=240),
+        flex_wrap="wrap",
+        sizing_mode="stretch_width",
+    )
+    return controls, status, _two_plots(det_plot, q_plot, ("1 1 360px", "1 1 360px"))
+
+
 def _two_plots(a, b, flex=("3 1 380px", "2 1 300px")):
     return pn.Row(
         pn.Column(a, styles={"flex": flex[0], "min-width": "0"}),
@@ -986,6 +1143,7 @@ BUILDERS = {
     "sheets": _stage_sheets,
     "surface": _stage_surface,
     "salditt": _stage_salditt,
+    "detector": _stage_detector,
 }
 
 
