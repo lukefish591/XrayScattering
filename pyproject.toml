@@ -16,6 +16,7 @@ dependencies = [
     "h5py>=3.10",
     "jupyter>=1.0",
     "panel>=1.4",
+    "fabio>=2024.9",
 ]
 
 [project.optional-dependencies]

@@ -39,6 +39,8 @@ data/**/*.csv
 data/**/*.dat
 data/**/*.xy
 data/**/*.xye
+data/**/*.png
+data/**/Thumbs.db
 !data/**/README.md
 
 # GenX fits and their exported snapshots hold measured data
