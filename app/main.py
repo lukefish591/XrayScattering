@@ -34,6 +34,7 @@ import panel as pn
 try:
     from app.explain import explain_block, with_explain
     from app.explore import explore_tab
+    from app import measured
     from app.uikit import debounced, in_pyodide
     from app.theme import (
         BANNER_CSS,
@@ -49,6 +50,7 @@ try:
 except ImportError:  # panel serve app/main.py
     from explain import explain_block, with_explain
     from explore import explore_tab
+    import measured
     from uikit import debounced, in_pyodide
     from theme import (
         BANNER_CSS,
@@ -1464,12 +1466,13 @@ def make_app():
         sizing_mode="stretch_width",
         dynamic=False,
     )
-    tabs = pn.Tabs(
+    top = [
         ("Explore", explore_tab()),
         ("Lab", pn.Column(banner, lab_tabs, sizing_mode="stretch_width", margin=0)),
-        sizing_mode="stretch_width",
-        dynamic=False,
-    )
+    ]
+    if measured.available():  # needs fabio and the git-ignored data folder; not in Pyodide
+        top.append(("Measured", measured.measured_tab()))
+    tabs = pn.Tabs(*top, sizing_mode="stretch_width", dynamic=False)
     explore_note = pn.pane.Markdown(
         "Each Explore stage keeps its controls beside its plots. "
         "The surface, lab and BornAgain controls live in the **Lab** tab.",

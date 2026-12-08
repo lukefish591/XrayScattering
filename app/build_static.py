@@ -18,7 +18,7 @@ WEB = ROOT / "web"
 STAGE = WEB / "stage"
 DIST = WEB / "dist"
 REQUIREMENTS = ["numpy", "scipy", "matplotlib", "bokeh", "panel"]
-APP_MODULES = ["main.py", "explain.py", "theme.py", "uikit.py", "explore.py", "explore_text.py"]
+APP_MODULES = ["main.py", "explain.py", "theme.py", "uikit.py", "explore.py", "explore_text.py", "measured.py"]
 
 
 def _stage() -> None:
