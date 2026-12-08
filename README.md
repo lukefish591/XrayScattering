@@ -50,10 +50,11 @@ python -m app
 
 Opens at http://127.0.0.1:5009 . Everything in the app is **illustrative**, not measured data.
 
-The app has two tabs:
+The app has three tabs:
 
 - **Explore** builds up from the growth equation to the power laws on the log plots of Salditt et al., PRB 54, 5860 (1996), in seven stages. It starts with growing a 1D interface (w ∝ t^β), then shows the spectrum (P ∝ q⁻²), a W/Si stack and ξ⊥ ∝ q⁻ᶻ, specular q_z⁻⁴ and diffuse scattering from one line, and Bragg-sheet widths. It ends with 2D surfaces, where log roughness gives γ = 2 − q_z²B, and the paper's samples A–E. A ledger collects every measured exponent beside theory and the paper. All stages are numpy, so they also run in the Pyodide build. Code: `app/explore.py`, `sim/growth.py`, `sim/multilayer2d.py`, `sim/powerlaws.py`.
 - **Lab** holds the earlier tools: Live view, Diagnostic sweep, 1D surface and BornAgain multilayer.
+- **Measured** shows the lab's GISAXS maps of the Pd and CuMn films (XSACT `.edf`, read with fabio). It has line cuts, plus incidence and critical angles taken from each map's specular and Yoneda. It appears only when `data/experimental/xsact_pd_cumn_2026-11/` is present (git-ignored; see `docs/context/2026-11_xsact_pd_cumn.md`).
 
 The last Explore stage shows BornAgain results precomputed into `app/data/wsi_bornagain.npz`. Regenerate them (about 7 min) with:
 
