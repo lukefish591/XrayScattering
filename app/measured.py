@@ -27,6 +27,11 @@ except ImportError:  # panel serve app/main.py
     from uikit import debounced, in_pyodide
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "experimental" / "xsact_pd_cumn_2026-11"
+XPERT = Path(__file__).resolve().parents[1] / "data" / "experimental" / "xpert_fepd_2026-11"
+ROCKING_FILES = [("rocking_175_long_FePd_Diffuse.csv", "FePd"), ("Rocking_23.csv", "no sample ID"),
+                 ("rocking_25_long_FePd_Diffuse.csv", "FePd")]
+SERIES_STYLE = {("Pd", "large"): ("#2563eb", "o"), ("Pd", "small"): ("#60a5fa", "s"),
+                ("CuMn", "large"): ("#dc2626", "o"), ("CuMn", "small"): ("#f87171", "s")}
 
 SPEC_COLOR, YON_COLOR, HOR_COLOR, CUT_COLOR = "#f472b6", "#facc15", "#e2e8f0", "#22d3ee"
 OMEGA_COLORS = ["#1d4ed8", "#0891b2", "#059669", "#65a30d", "#ca8a04", "#ea580c", "#dc2626"]
@@ -111,6 +116,136 @@ def _per_map_table(cals, sample, beam):
             "α_c (°)": f"{c.alpha_c_deg:.3f}" + ("" if c.alpha_i_deg > 1.05 * c.alpha_c_deg else " *"),
         })
     return pd.DataFrame(rows)
+
+
+def _compare_card(files, cals):
+    """X'Pert FePd scans beside the equivalent quantities taken from the GISAXS maps."""
+    import matplotlib.pyplot as plt
+
+    from xray_scattering.data.compare import (
+        gisaxs_reflectivity, gisaxs_ridge_diffuse, map_for_qz, match_scale, rocking_to_q, xpert_reflectivity)
+    from xray_scattering.data.cuts import qxy_cut
+    from xray_scattering.data.xpert import read_xpert_csv
+
+    spec = read_xpert_csv(XPERT / "Specular_FePd.csv")
+    off = read_xpert_csv(XPERT / "Specular_Off_Spec_7Hr_FePd_Diffuse.csv")
+    qz_x, R_x, _, off_x = xpert_reflectivity(spec, off)
+    rockings = [(rocking_to_q(read_xpert_csv(XPERT / f)), who) for f, who in ROCKING_FILES if (XPERT / f).exists()]
+
+    keys = [k for k in SERIES_STYLE if k in files]
+    pick = pn.widgets.CheckButtonGroup(
+        name="GISAXS series", options={f"{s} {b}": f"{s}|{b}" for s, b in keys},
+        value=[f"{s}|{b}" for s, b in keys if b == "large"])
+    match = pn.widgets.Checkbox(name="scale the GISAXS ridge diffuse onto the X'Pert offset scan", value=True)
+    rock_sample = pn.widgets.RadioButtonGroup(name="GISAXS sample for the lateral cut", options=["Pd", "CuMn"],
+                                              value="Pd")
+    rock_beam = pn.widgets.RadioButtonGroup(name="beam", options=["large", "small"], value="large")
+    refl_plot, ridge_plot, lat_plot = _mpl(), _mpl(), _mpl()
+
+    def maps_of(sample, beam):
+        key = (sample, beam)
+        return [(_load(files[key][om]), cals[(key, om)]) for om in sorted(files.get(key, {}))]
+
+    def refresh():
+        chosen = [tuple(v.split("|")) for v in pick.value]
+
+        # reflectivity
+        fig, ax = plt.subplots(figsize=(5.2, 3.8))
+        ok = R_x > 0
+        ax.semilogy(qz_x[ok], R_x[ok], color="#0f172a", lw=1.2, label="X'Pert FePd: true specular")
+        for key in chosen:
+            col, mk = SERIES_STYLE[key]
+            pts = np.array([gisaxs_reflectivity(q, c) for q, c in maps_of(*key)])
+            lab = f"GISAXS {key[0]} {key[1]}: specular / direct" + (" (direct beam shadowed)" if key[1] == "small" else "")
+            ax.semilogy(pts[:, 0], pts[:, 1], mk, color=col, ms=5, label=lab,
+                        mfc="none" if key[1] == "small" else col)
+        ax.axhline(1, color="#94a3b8", lw=0.6, ls=":")
+        ax.set_xlim(0, 0.2)
+        ax.set_ylim(1e-6, 5)
+        ax.set_xlabel("Q_z (Å⁻¹)")
+        ax.set_ylabel("R")
+        ax.set_title("Specular reflectivity", fontsize=9)
+        ax.legend(fontsize=6.5)
+        fig.tight_layout()
+        refl_plot.object = fig
+        plt.close(fig)
+
+        # diffuse along the specular ridge (alpha_i = alpha_f)
+        fig, ax = plt.subplots(figsize=(5.2, 3.8))
+        ax.semilogy(qz_x, off_x, color="#0f172a", lw=1.2, label="X'Pert FePd: offset scan (ω − 0.1°)")
+        for key in chosen:
+            col, mk = SERIES_STYLE[key]
+            pts = np.array([gisaxs_ridge_diffuse(q, c) for q, c in maps_of(*key)])
+            f = match_scale(qz_x, off_x, pts[:, 0], pts[:, 1]) if match.value else 1.0
+            ax.semilogy(pts[:, 0], pts[:, 1] * f, mk + "-", color=col, ms=5, lw=0.8,
+                        mfc="none" if key[1] == "small" else col,
+                        label=f"GISAXS {key[0]} {key[1]}" + (f" ×{f:.3g}" if match.value else ""))
+        ax.set_xlim(0, 0.36)
+        ax.set_xlabel("Q_z (Å⁻¹)")
+        ax.set_ylabel("relative to the specular plateau")
+        ax.set_title("Diffuse beside the specular ridge (α_f = α_i)", fontsize=9)
+        ax.legend(fontsize=6.5)
+        fig.tight_layout()
+        ridge_plot.object = fig
+        plt.close(fig)
+
+        # lateral: rocking curves vs GISAXS Q_xy cuts at the same Q_z
+        fig, ax = plt.subplots(figsize=(9.5, 4.2))
+        maps = maps_of(rock_sample.value, rock_beam.value)
+        cols = ["#2563eb", "#ea580c", "#16a34a"]
+        for (r, who), col in zip(rockings, cols):
+            core = np.abs(r.qx) > 3e-5  # drop the specular peak itself
+            top = np.nanmax(r.rate[core])
+            neg, pos = core & (r.qx < 0), core & (r.qx > 0)
+            ax.loglog(-r.qx[neg], r.rate[neg] / top, ".", ms=2.5, color=col,
+                      label=f"X'Pert 2θ = {r.two_theta:g}° ({who}), q_x < 0")
+            ax.loglog(r.qx[pos], r.rate[pos] / top, "+", ms=3, color=col, alpha=0.6, label="… q_x > 0")
+            sel = map_for_qz(maps, r.qz_mean)
+            if sel is None:
+                ax.plot([], [], " ", label=f"  no GISAXS map reaches Q_z = {r.qz_mean:.3f}")
+                continue
+            q, c = sel
+            cut = qxy_cut(q, r.qz_mean - 0.0015, r.qz_mean + 0.0015)
+            ok = np.isfinite(cut.I) & (cut.I > 0) & (cut.x > 0)
+            ax.loglog(cut.x[ok], cut.I[ok] / np.nanmax(cut.I[ok]), "-", color=col, lw=1,
+                      label=f"GISAXS {q.label}, Q_z = {r.qz_mean:.3f}")
+        ax.set_xlabel("|q_∥| (Å⁻¹): q_x (X'Pert), Q_xy (GISAXS)")
+        ax.set_ylabel("each curve / its own max")
+        ax.set_title("Lateral: rocking curves and GISAXS in-plane cuts at the same Q_z", fontsize=9)
+        ax.legend(fontsize=6.5, loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False)
+        fig.tight_layout()
+        lat_plot.object = fig
+        plt.close(fig)
+
+    run = debounced(refresh)
+    for wdg in (pick, match, rock_sample, rock_beam):
+        wdg.param.watch(lambda *a, **k: run(), "value")
+    refresh()
+
+    text = _md(
+        "The X'Pert scans are of **FePd_Diffuse** (Rocking_23 has no sample ID); the maps are of the "
+        "**Pd** and **CuMn** films, so these put the instruments side by side, not one sample twice.  \n"
+        "**Reflectivity:** each map holds its specular spot and the direct beam behind the same beamstop "
+        "strip; their ratio estimates R at the map's calibrated α_i. Low angles fall short of 1 where the "
+        "beam overfills the sample (no footprint correction). In the small-beam maps the sample shadows "
+        "the direct beam, so R comes out above 1 (open markers).  \n"
+        "**Ridge diffuse:** the X'Pert offset scan keeps α_f ≈ α_i; on a map that is the diffuse just beside "
+        "the specular spot (Q_xy 0.006–0.012 Å⁻¹, out of plane). One point per map; compare shapes.  \n"
+        "**Lateral:** a rocking curve's q_x only reaches ~k(2θ)²/2, a few 10⁻³ Å⁻¹ (0.2–2 µm), and ends in "
+        "its Yoneda wings; the GISAXS cut at the same Q_z starts at the beamstop (~3×10⁻³ Å⁻¹) and runs to "
+        "0.12 Å⁻¹. Together they span the roughness spectrum over ~3 decades. The X'Pert detector is open "
+        "out of plane, so its curve is a 1D projection of the 2D spectrum (power laws one less steep). "
+        "2θ = 2.5° sits at Q_z = 0.178, above the top of the maps."
+    )
+    controls = pn.Row(pick, match, sizing_mode="stretch_width", styles={"flex-wrap": "wrap"})
+    lat_controls = pn.Row(rock_sample, rock_beam, sizing_mode="stretch_width", styles={"flex-wrap": "wrap"})
+    top = pn.Row(
+        pn.Column(refl_plot, styles={"flex": "1 1 360px", "min-width": "0"}),
+        pn.Column(ridge_plot, styles={"flex": "1 1 360px", "min-width": "0"}),
+        sizing_mode="stretch_width",
+        styles={"flex-wrap": "wrap"},
+    )
+    return card("Compared with the X'Pert scans", text, controls, top, lat_controls, lat_plot, flex="1 1 100%")
 
 
 def measured_tab():
@@ -306,6 +441,7 @@ def measured_tab():
         card("Pd and CuMn films: GISAXS maps (Nov 2026)", intro, flex="1 1 100%"),
         card("Map and cuts", controls, status, plots, flex="1 1 100%"),
         card("Calibration", tables, flex="1 1 100%"),
+        *([_compare_card(files, cals)] if (XPERT / "Specular_FePd.csv").exists() else []),
         sizing_mode="stretch_width",
         margin=0,
     )
