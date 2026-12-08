@@ -50,14 +50,19 @@ class QMap:
     def energy_keV(self) -> float:
         return HC_KEV_A / self.wavelength
 
-    @property
-    def norm(self) -> float:
-        """Divide I by this for intensity per second per unit transmitted flux."""
-        return self.exposure_s * self.flux
+    def normalised(self, mode: str = "per_s") -> np.ndarray:
+        """I per second ("per_s", the default) or per second per TransmittedFlux ("per_flux").
 
-    @property
-    def I_norm(self) -> np.ndarray:
-        return self.I / self.norm
+        In grazing incidence the sample shadows part of the beam the flux monitor
+        sees, so TransmittedFlux changes 2-3x with omega and between samples at the
+        same slits. Dividing by it does not bring the large- and small-beam maps
+        together (docs/context/2026-11_xsact_pd_cumn.md), so per second is the default.
+        """
+        if mode == "per_s":
+            return self.I / self.exposure_s
+        if mode == "per_flux":
+            return self.I / (self.exposure_s * self.flux)
+        raise ValueError(f"unknown normalisation {mode!r}")
 
     @property
     def extent(self) -> tuple[float, float, float, float]:

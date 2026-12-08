@@ -43,8 +43,10 @@ def test_metadata_uses_init_values(tmp_path):
     assert q.wavelength == pytest.approx(1.54189)
     assert q.distance_mm == pytest.approx(2497.3) and q.pixel_mm == pytest.approx(0.172)
     assert (q.beam_col, q.beam_row) == (39.52, 608.49)
-    assert q.norm == pytest.approx(600 * 28450.1)
-    np.testing.assert_allclose(q.I_norm, 1 / (600 * 28450.1))
+    np.testing.assert_allclose(q.normalised(), 1 / 600)
+    np.testing.assert_allclose(q.normalised("per_flux"), 1 / (600 * 28450.1))
+    with pytest.raises(ValueError):
+        q.normalised("bogus")
 
 
 def test_parse_name_and_listing(tmp_path):
