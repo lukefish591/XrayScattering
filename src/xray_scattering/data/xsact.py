@@ -131,3 +131,27 @@ def list_qmaps(folder) -> list[dict]:
         rows.append(dict(sample=sample, beam=beam, omega_deg=omega, path=p))
     rows.sort(key=lambda r: (r["sample"], r["beam"], r["omega_deg"]))
     return rows
+
+
+# The q-maps reach ~20 rows further below the direct beam than a 619-row Pilatus 300K
+# frame allows; a 639-row frame (the raw-image PNGs are this tall) reproduces XSACT's
+# axis limits to within its few-pixel detector-edge mask (tests/test_xsact.py).
+FRAME_ROWS = 639
+FRAME_COLS = 487
+
+
+def detector_geometry(q: QMap, alpha_i_deg: float | None = None):
+    """The stage-8 ``DetectorGeometry`` for this map's raw frame, from the header's init values.
+
+    ``alpha_i_deg`` defaults to the nominal omega XSACT used; pass a calibrated
+    angle to see where features really sit. Stage 8's x runs along the beam, so
+    XSACT's signed Q_xy is ``sign(q_y) * q_par`` in that module's terms.
+    """
+    from xray_scattering.sim.detector import HC_KEV_A as _HC, DetectorGeometry
+
+    return DetectorGeometry(
+        energy_keV=_HC / q.wavelength, distance_mm=q.distance_mm,
+        alpha_i_deg=q.omega_deg if alpha_i_deg is None else alpha_i_deg,
+        beam_col=q.beam_col, beam_row=q.beam_row, pixel_mm=q.pixel_mm,
+        n_cols=FRAME_COLS, n_rows=FRAME_ROWS,
+    )

@@ -73,3 +73,21 @@ def test_real_maps_agree_with_names():
         rowmax = np.nanmax(q.I, axis=1)
         near0 = np.abs(q.qz) < 0.002
         assert np.nanmax(rowmax[near0]) > 0.3 * np.nanmax(rowmax)
+
+
+@pytest.mark.skipif(not REAL.exists(), reason="measured maps not present")
+def test_stage8_geometry_reproduces_xsact_axes():
+    """Header geometry through sim.detector spans XSACT's grid to within its edge mask."""
+    from xray_scattering.data.xsact import detector_geometry
+    from xray_scattering.sim.detector import pixel_q
+
+    for r in list_qmaps(REAL):
+        q = load_qmap(r["path"])
+        _, qy, qz, qp = pixel_q(detector_geometry(q))
+        s = np.sign(qy) * qp
+        step = q.qxy[1] - q.qxy[0]
+        # ours minus XSACT's, in bins: the frame edges beyond XSACT's are its masked edge pixels
+        assert -4.5 < (s.min() - q.qxy[0]) / step <= 0
+        assert 0 <= (s.max() - q.qxy[-1]) / step < 4.5
+        assert abs(qz.min() - q.qz[-1]) / step < 0.5
+        assert 0 <= (qz.max() - q.qz[0]) / step < 4.5
