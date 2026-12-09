@@ -6,8 +6,9 @@ beside the rod) and a Q_xy cut (in-plane, through the Yoneda or specular band).
 The calibration table gives the true incidence angle (from the specular) and the
 critical angle (from the Yoneda) of every map.
 
-Needs fabio and the data folder (git-ignored), so it is left out of the Pyodide
-build and of checkouts without the data.
+Locally it needs fabio and the data folder (git-ignored). The static build
+bundles the maps as compact .npz files (``app/build_static.py``), so the tab also
+runs in the browser; checkouts without the data leave it out.
 """
 
 from __future__ import annotations
@@ -37,8 +38,23 @@ SPEC_COLOR, YON_COLOR, HOR_COLOR, CUT_COLOR = "#f472b6", "#facc15", "#e2e8f0", "
 OMEGA_COLORS = ["#1d4ed8", "#0891b2", "#059669", "#65a30d", "#ca8a04", "#ea580c", "#dc2626"]
 
 
+def _bundle() -> Path:
+    """The Pyodide build's .npz maps + X'Pert CSVs (next to this file, or in the working folder)."""
+    for base in (Path(__file__).resolve().parent / "data", Path("data")):
+        if (base / "measured").is_dir():
+            return base / "measured"
+    return Path("data") / "measured"
+
+
+BUNDLE = _bundle()
+if in_pyodide():
+    XPERT = BUNDLE
+
+
 def available() -> bool:
-    if in_pyodide() or not DATA.exists():
+    if in_pyodide():
+        return BUNDLE.exists()
+    if not DATA.exists():
         return False
     try:
         import fabio  # noqa: F401
@@ -49,6 +65,10 @@ def available() -> bool:
 
 @lru_cache(maxsize=32)
 def _load(path: str):
+    if path.endswith(".npz"):
+        from xray_scattering.data.xsact import load_qmap_npz
+
+        return load_qmap_npz(path)
     from xray_scattering.data.xsact import load_qmap
 
     return load_qmap(path)
@@ -58,11 +78,11 @@ def _load(path: str):
 def _catalogue():
     """{(sample, beam): {omega: path}} and every map's calibration, computed once."""
     from xray_scattering.data.cuts import calibrate
-    from xray_scattering.data.xsact import list_qmaps
+    from xray_scattering.data.xsact import list_qmap_bundle, list_qmaps
 
     files: dict = defaultdict(dict)
     cals: dict = {}
-    for r in list_qmaps(DATA):
+    for r in (list_qmap_bundle(BUNDLE) if in_pyodide() else list_qmaps(DATA)):
         key = (r["sample"], r["beam"])
         files[key][r["omega_deg"]] = str(r["path"])
         cals[(key, r["omega_deg"])] = calibrate(_load(str(r["path"])))

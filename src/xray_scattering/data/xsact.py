@@ -120,6 +120,43 @@ def load_qmap(path) -> QMap:
     )
 
 
+def save_qmap_npz(q: QMap, path) -> None:
+    """Compact copy of a map for the browser build (no fabio needed to read it back)."""
+    import json
+
+    np.savez_compressed(
+        path, I=q.I.astype("float32"), qxy=q.qxy, qz=q.qz,
+        meta=json.dumps(dict(
+            name=q.path.name, sample=q.sample, beam=q.beam, omega_deg=q.omega_deg,
+            wavelength=q.wavelength, exposure_s=q.exposure_s, flux=q.flux,
+            distance_mm=q.distance_mm, pixel_mm=q.pixel_mm, beam_col=q.beam_col,
+            beam_row=q.beam_row, header={k: str(v) for k, v in q.header.items()},
+        )),
+    )
+
+
+def load_qmap_npz(path) -> QMap:
+    import json
+
+    z = np.load(path, allow_pickle=False)
+    m = json.loads(str(z["meta"]))
+    return QMap(
+        path=Path(m.pop("name")), I=z["I"].astype(float), qxy=z["qxy"], qz=z["qz"],
+        **{k: m[k] for k in ("sample", "beam", "omega_deg", "wavelength", "exposure_s", "flux",
+                              "distance_mm", "pixel_mm", "beam_col", "beam_row", "header")},
+    )
+
+
+def list_qmap_bundle(folder) -> list[dict]:
+    """Like ``list_qmaps`` for a folder of ``.npz`` files written by ``save_qmap_npz``."""
+    rows = []
+    for p in sorted(Path(folder).glob("*.npz")):
+        sample, beam, omega = parse_name(p.name.replace(".npz", ".edf"))
+        rows.append(dict(sample=sample, beam=beam, omega_deg=omega, path=p))
+    rows.sort(key=lambda r: (r["sample"], r["beam"], r["omega_deg"]))
+    return rows
+
+
 def list_qmaps(folder) -> list[dict]:
     """One row per .edf under ``folder`` (recursive): sample, beam, omega, path. Sorted."""
     rows = []

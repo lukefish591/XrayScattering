@@ -1470,7 +1470,7 @@ def make_app():
         ("Explore", explore_tab()),
         ("Lab", pn.Column(banner, lab_tabs, sizing_mode="stretch_width", margin=0)),
     ]
-    if measured.available():  # needs fabio and the git-ignored data folder; not in Pyodide
+    if measured.available():  # needs the git-ignored data folder; the static build bundles it
         top.append(("Measured", measured.measured_tab()))
     tabs = pn.Tabs(*top, sizing_mode="stretch_width", dynamic=False)
     explore_note = pn.pane.Markdown(
